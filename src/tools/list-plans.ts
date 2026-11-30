@@ -1,8 +1,7 @@
 import { z } from "zod";
-import type { McpServer } from "@modelcontextprotocol/server";
-import type { Plan, YnabClient } from "../ynab";
-import { PlanSchema } from "../wire";
-import { result, handleError } from "../format";
+import { PlanSchema, type Plan } from "../wire";
+import { result } from "../format";
+import type { ToolRegistrar } from "../tool";
 
 export const PlanListSchema = z.object({
   plans: z.array(PlanSchema),
@@ -30,27 +29,19 @@ const DESCRIPTION =
   "first, with id, currency, month range, and last-modified date. YNAB " +
   'renames archived plans to include "(Archived on …)".';
 
-export const registerListPlans = (
-  server: McpServer,
-  getClient: () => YnabClient,
-) => {
-  server.registerTool(
+export const registerListPlans = (tools: ToolRegistrar) => {
+  tools.read(
     "list_plans",
     {
       title: "List Plans",
       description: DESCRIPTION,
-      annotations: { readOnlyHint: true, openWorldHint: false },
       inputSchema: {},
-      outputSchema: PlanListSchema.shape,
+      outputSchema: PlanListSchema,
     },
-    async () => {
-      try {
-        const { data } = await getClient().listPlans();
-        const list = computePlanList(data.plans);
-        return result(renderPlanList(list), list);
-      } catch (e) {
-        return handleError(e);
-      }
+    async (_args, c) => {
+      const { data } = await c.listPlans();
+      const list = computePlanList(data.plans);
+      return result(renderPlanList(list), list);
     },
   );
 };

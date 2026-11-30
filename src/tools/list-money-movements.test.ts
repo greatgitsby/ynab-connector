@@ -1,5 +1,5 @@
 import { describe, test, expect } from "bun:test";
-import type { Category, MoneyMovement } from "../ynab";
+import type { Category, MoneyMovement } from "../wire";
 import {
   computeMoneyMovements,
   MoneyMovementReportSchema,

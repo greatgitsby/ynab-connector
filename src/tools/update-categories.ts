@@ -1,15 +1,10 @@
 import { z } from "zod";
 import { planIdParam } from "../schemas";
-import type { McpServer } from "@modelcontextprotocol/server";
-import type {
-  Category,
-  CategoryGroup,
-  SaveCategory,
-  YnabClient,
-} from "../ynab";
+import type { SaveCategory, YnabClient } from "../ynab";
+import type { Category, CategoryGroup } from "../wire";
 import { groupError, nameTakenError } from "../category-writes";
-import { handleError, result, scopeDeniedError, errorMessage } from "../format";
-import type { Props } from "../ynab-auth";
+import { batchHeader, errorMessage, result } from "../format";
+import type { ToolRegistrar } from "../tool";
 
 export const CategoryChangeSchema = z.object({
   category_id: z.string(),
@@ -143,13 +138,7 @@ export const updateCategories = async (
 };
 
 export const renderUpdateCategories = (out: UpdateCategoriesResult): string => {
-  const n = out.results.length;
-  const okCount = out.results.filter((r) => r.ok).length;
-  const errCount = n - okCount;
-  const errs = errCount
-    ? ` (${errCount} error${errCount === 1 ? "" : "s"})`
-    : "";
-  const header = `## Updated ${okCount} / ${n} categor${n === 1 ? "y" : "ies"}${errs}`;
+  const header = batchHeader("Updated", out.results, "category", "categories");
   const lines = out.results.map((r) => {
     if (!r.ok) return `- [error] ${r.category_id}: ${r.error}`;
     const parts: string[] = [];
@@ -172,35 +161,21 @@ const DESCRIPTION =
   "API has no way to hide or delete one, so the user does that in YNAB. Requires write " +
   "access; a read-only connection must be reconnected to use this tool.";
 
-export const registerUpdateCategories = (
-  server: McpServer,
-  getClient: () => YnabClient,
-  getProps: () => Props,
-) => {
-  server.registerTool(
+export const registerUpdateCategories = (tools: ToolRegistrar) => {
+  tools.write(
     "update_categories",
     {
       title: "Update Categories",
       description: DESCRIPTION,
-      annotations: {
-        readOnlyHint: false,
-        destructiveHint: true,
-        idempotentHint: true,
-        openWorldHint: true,
-      },
       inputSchema: {
         plan_id: planIdParam,
         changes: z.array(CategoryChangeSchema).min(1).max(50),
       },
+      outputSchema: UpdateCategoriesResultSchema,
     },
-    async ({ plan_id, changes }) => {
-      if (!getProps().canWrite) return scopeDeniedError();
-      try {
-        const out = await updateCategories(getClient(), plan_id, changes);
-        return result(renderUpdateCategories(out), out);
-      } catch (e) {
-        return handleError(e);
-      }
+    async ({ plan_id, changes }, c) => {
+      const out = await updateCategories(c, plan_id, changes);
+      return result(renderUpdateCategories(out), out);
     },
   );
 };

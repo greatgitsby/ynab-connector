@@ -37,5 +37,6 @@ rendered text, which broke on every wording change.
 - **Text stays human-readable.** MCP says the text block SHOULD repeat the JSON. We deviate on
   purpose: the text is what the model quotes to the user.
 
-Write tools return `structuredContent` too, but without an `outputSchema`. See
-[write tools](./write-tools.md#shape).
+Write tools return `structuredContent` too, and declare `outputSchema` when their result schema has
+an object root (all except `reconcile_account`, whose discriminated union would trigger wrapping on
+older MCP clients). See [write tools](./write-tools.md#shape).

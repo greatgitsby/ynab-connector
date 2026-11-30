@@ -1,4 +1,4 @@
-import type { Account, Category, Transaction } from "./ynab";
+import type { Account, Category, Transaction } from "./wire";
 
 export const isSpendingCategory = (c: Category): boolean =>
   !c.hidden && !c.deleted && !c.internal;

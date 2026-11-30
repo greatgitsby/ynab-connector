@@ -1,19 +1,21 @@
 import { z } from "zod";
 import { planIdParam } from "../schemas";
-import type { McpServer } from "@modelcontextprotocol/server";
-import type { Account, Transaction, YnabClient } from "../ynab";
-import { TransactionSchema } from "../wire";
+import type { YnabClient } from "../ynab";
+import { TransactionSchema, type Account, type Transaction } from "../wire";
 import { isSplitTx, isTrackingAccount, isTransferTx } from "../predicates";
 import {
+  batchHeader,
+  errorMessage,
   fmtMoney,
   fmtTxLine,
-  handleError,
+  plural,
   result,
-  scopeDeniedError,
-  errorMessage,
 } from "../format";
-import { interpretBulkResponse } from "./update-transactions";
-import type { Props } from "../ynab-auth";
+import {
+  UpdateTransactionResultSchema,
+  interpretBulkResponse,
+} from "./update-transactions";
+import type { ToolRegistrar } from "../tool";
 
 const AccountHealthSchema = z.object({
   account_id: z.string(),
@@ -30,19 +32,6 @@ const UnverifiedSchema = z.object({
   reason: z.enum(["unapproved", "uncategorized"]),
 });
 type Unverified = z.infer<typeof UnverifiedSchema>;
-
-const LockResultSchema = z.discriminatedUnion("ok", [
-  z.object({
-    ok: z.literal(true),
-    transaction_id: z.string(),
-    transaction: TransactionSchema,
-  }),
-  z.object({
-    ok: z.literal(false),
-    transaction_id: z.string(),
-    error: z.string(),
-  }),
-]);
 
 const BlockedSchema = AccountHealthSchema.extend({
   status: z.literal("blocked"),
@@ -62,7 +51,7 @@ const ReadySchema = AccountHealthSchema.extend({
 });
 const LockedSchema = AccountHealthSchema.extend({
   status: z.literal("locked"),
-  locked: z.array(LockResultSchema),
+  locked: z.array(UpdateTransactionResultSchema),
 });
 
 export const ReconciliationSchema = z.discriminatedUnion("status", [
@@ -185,8 +174,6 @@ const fmtHealthHeader = (r: AccountHealth): string => {
   return `Account: ${r.account_name} — ${link}${lastRecon}`;
 };
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-
 const renderBody = (out: ReconcileResult, iso: string): string[] => {
   switch (out.status) {
     case "blocked":
@@ -223,11 +210,13 @@ const renderBody = (out: ReconcileResult, iso: string): string[] => {
         `## ${out.account_name} already reconciled — nothing to lock`,
         `Cleared balance ${fmtMoney(out.cleared_balance, iso)} matches your statement.`,
       ];
-    case "locked": {
-      const okCount = out.locked.filter((r) => r.ok).length;
-      const errCount = out.locked.length - okCount;
+    case "locked":
       return [
-        `## Reconciled ${out.account_name} — locked ${okCount} / ${plural(out.locked.length, "transaction")}${errCount ? ` (${plural(errCount, "error")})` : ""}`,
+        batchHeader(
+          `Reconciled ${out.account_name} — locked`,
+          out.locked,
+          "transaction",
+        ),
         `Cleared balance ${fmtMoney(out.cleared_balance, iso)} matches your statement.`,
         ...out.locked.map((r) =>
           r.ok
@@ -235,7 +224,6 @@ const renderBody = (out: ReconcileResult, iso: string): string[] => {
             : `- [error] tx ${r.transaction_id}: ${r.error}`,
         ),
       ];
-    }
   }
 };
 
@@ -255,47 +243,33 @@ const DESCRIPTION =
   "the YNAB app. Requires write access; a read-only connection must be " +
   "reconnected to use this tool.";
 
-export const registerReconcileAccount = (
-  server: McpServer,
-  getClient: () => YnabClient,
-  getProps: () => Props,
-) => {
-  server.registerTool(
+export const registerReconcileAccount = (tools: ToolRegistrar) => {
+  // No outputSchema: ReconcileResultSchema is a discriminated union (non-object
+  // JSON Schema root), which causes older MCP clients to wrap structuredContent.
+  tools.write(
     "reconcile_account",
     {
       title: "Reconcile Account",
       description: DESCRIPTION,
-      annotations: {
-        readOnlyHint: false,
-        destructiveHint: true,
-        idempotentHint: true,
-        openWorldHint: true,
-      },
       inputSchema: {
         plan_id: planIdParam,
         account_id: z.string(),
         statement_balance_milliunits: z.number().int(),
       },
     },
-    async ({ plan_id, account_id, statement_balance_milliunits }) => {
-      if (!getProps().canWrite) return scopeDeniedError();
-      try {
-        const client = getClient();
-        const [accountRes, txRes, iso] = await Promise.all([
-          client.getAccount(plan_id, account_id),
-          client.listTransactions(plan_id, { accountId: account_id }),
-          client.planIso(plan_id),
-        ]);
-        const reconciliation = computeReconciliation(
-          accountRes.data.account,
-          txRes.data.transactions,
-          statement_balance_milliunits,
-        );
-        const out = await applyReconcile(client, plan_id, reconciliation);
-        return result(renderReconcile(out, iso), out);
-      } catch (e) {
-        return handleError(e);
-      }
+    async ({ plan_id, account_id, statement_balance_milliunits }, client) => {
+      const [accountRes, txRes, iso] = await Promise.all([
+        client.getAccount(plan_id, account_id),
+        client.listTransactions(plan_id, { accountId: account_id }),
+        client.planIso(plan_id),
+      ]);
+      const reconciliation = computeReconciliation(
+        accountRes.data.account,
+        txRes.data.transactions,
+        statement_balance_milliunits,
+      );
+      const out = await applyReconcile(client, plan_id, reconciliation);
+      return result(renderReconcile(out, iso), out);
     },
   );
 };

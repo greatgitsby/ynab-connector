@@ -3,6 +3,13 @@ import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { buildServer } from "./server";
 import { PropsSchema, type Props } from "./ynab-auth";
+import {
+  USD_SETTINGS,
+  makeAccount,
+  makeCategory,
+  makePayee,
+  makeTx,
+} from "./test-fixtures";
 
 const props = (overrides: Partial<Props> = {}): Props => ({
   ynabUserId: "user-1",
@@ -122,6 +129,33 @@ describe("tool discovery", () => {
       expect(t.annotations?.readOnlyHint, t.name).toBe(!writes.has(t.name));
     }
   });
+
+  test("structuredContent outputSchema keys are snake_case everywhere", async () => {
+    const client = await connect();
+    const { tools } = await client.listTools();
+    const walk = (node: unknown, path: string) => {
+      if (!node || typeof node !== "object") return;
+      const obj = node as Record<string, unknown>;
+      if (obj.properties && typeof obj.properties === "object") {
+        for (const [k, v] of Object.entries(
+          obj.properties as Record<string, unknown>,
+        )) {
+          expect(k, `${path}.${k}`).toMatch(/^[a-z][a-z0-9_]*$/);
+          walk(v, `${path}.${k}`);
+        }
+      }
+      walk(obj.items, `${path}[]`);
+      if (Array.isArray(obj.anyOf)) {
+        for (const v of obj.anyOf) walk(v, path);
+      }
+      if (Array.isArray(obj.oneOf)) {
+        for (const v of obj.oneOf) walk(v, path);
+      }
+    };
+    for (const t of tools) {
+      if (t.outputSchema) walk(t.outputSchema, t.name);
+    }
+  });
 });
 
 describe("tool calls", () => {
@@ -181,13 +215,7 @@ describe("tool calls", () => {
       if (url.pathname.endsWith("/transactions"))
         return json({ data: { transactions: [] } });
       if (url.pathname.endsWith("/settings"))
-        return json({
-          data: {
-            settings: {
-              currency_format: { iso_code: "USD", decimal_digits: 2 },
-            },
-          },
-        });
+        return json({ data: USD_SETTINGS });
       if (url.pathname.includes("/months/"))
         return json({
           data: {
@@ -219,48 +247,26 @@ describe("tool calls", () => {
   });
 
   test("triage_inbox accepts undeclared YNAB fields and skips tracking accounts", async () => {
-    const wireTx = (id: string, account_id: string) => ({
-      id,
-      date: "2026-11-01",
-      amount: -10,
-      amount_formatted: "-$0.01",
-      amount_currency: -0.01,
-      memo: null,
-      cleared: "cleared",
-      approved: true,
-      flag_color: null,
-      flag_name: null,
-      account_id,
-      account_name: account_id,
-      payee_id: null,
-      payee_name: "Fidelity",
-      category_id: null,
-      category_name: "Uncategorized",
-      transfer_account_id: null,
-      transfer_transaction_id: null,
-      matched_transaction_id: null,
-      import_id: null,
-      import_payee_name: null,
-      import_payee_name_original: null,
-      debt_transaction_type: null,
-      deleted: false,
-      subtransactions: [],
-    });
-    const wireAccount = (id: string, on_budget: boolean, closed: boolean) => ({
-      id,
-      name: id,
-      type: on_budget ? "checking" : "otherAsset",
-      on_budget,
-      closed,
-      note: null,
-      balance: 0,
-      balance_formatted: "$0.00",
-      balance_currency: 0,
-      cleared_balance: 0,
-      uncleared_balance: 0,
-      transfer_payee_id: null,
-      deleted: false,
-    });
+    const wireTx = (id: string, account_id: string) =>
+      makeTx({
+        id,
+        amount: -10,
+        amount_formatted: "-$0.01",
+        amount_currency: -0.01,
+        account_id,
+        account_name: account_id,
+        payee_name: "Fidelity",
+        category_name: "Uncategorized",
+      });
+    const wireAccount = (id: string, on_budget: boolean, closed: boolean) =>
+      makeAccount({
+        id,
+        type: on_budget ? "checking" : "otherAsset",
+        on_budget,
+        closed,
+        balance_formatted: "$0.00",
+        balance_currency: 0,
+      });
     fetchMock.mockImplementation(async (u: string) => {
       const url = new URL(u);
       if (url.pathname.endsWith("/transactions"))
@@ -276,13 +282,7 @@ describe("tool calls", () => {
           },
         });
       if (url.pathname.endsWith("/settings"))
-        return json({
-          data: {
-            settings: {
-              currency_format: { iso_code: "USD", decimal_digits: 2 },
-            },
-          },
-        });
+        return json({ data: USD_SETTINGS });
       if (url.pathname.includes("/months/"))
         return json({
           data: {
@@ -336,12 +336,12 @@ describe("tool calls", () => {
     );
   });
 
-  test("write tools refuse legacy read-only grants before calling YNAB", async () => {
+  test("every write tool refuses legacy read-only grants before calling YNAB", async () => {
     const { canWrite: _, ...legacy } = props();
     const client = await connect(PropsSchema.parse(legacy));
-    const res = await client.callTool({
-      name: "assign_to_categories",
-      arguments: {
+    const { tools } = await client.listTools();
+    const writeArgs: Record<string, Record<string, unknown>> = {
+      assign_to_categories: {
         moves: [
           {
             month: "current",
@@ -350,47 +350,37 @@ describe("tool calls", () => {
           },
         ],
       },
-    });
-    expect(res.isError).toBe(true);
-    expect((res.content as Array<{ text: string }>)[0].text).toContain(
-      "read-only",
-    );
-    const goals = await client.callTool({
-      name: "set_category_goals",
-      arguments: { changes: [{ category_id: "c1", remove_goal: true }] },
-    });
-    expect(goals.isError).toBe(true);
-    expect((goals.content as Array<{ text: string }>)[0].text).toContain(
-      "read-only",
-    );
-    const split = await client.callTool({
-      name: "update_transactions",
-      arguments: {
-        updates: [
-          {
-            transaction_id: "t1",
-            subtransactions: [
-              { amount_milliunits: -14190, category_id: "c1" },
-              { amount_milliunits: -9820, category_id: "c2" },
-            ],
-          },
-        ],
+      set_category_goals: {
+        changes: [{ category_id: "c1", remove_goal: true }],
       },
-    });
-    expect(split.isError).toBe(true);
-    expect((split.content as Array<{ text: string }>)[0].text).toContain(
-      "read-only",
-    );
-    for (const [name, args] of [
-      [
-        "create_categories",
-        { categories: [{ category_group_id: "g1", name: "Claude" }] },
-      ],
-      [
-        "update_categories",
-        { changes: [{ category_id: "c1", name: "Claude" }] },
-      ],
-    ] as const) {
+      update_transactions: {
+        updates: [{ transaction_id: "t1", approved: true }],
+      },
+      create_categories: {
+        categories: [{ category_group_id: "g1", name: "Claude" }],
+      },
+      update_categories: {
+        changes: [{ category_id: "c1", name: "Claude" }],
+      },
+      reconcile_account: {
+        account_id: "a1",
+        statement_balance_milliunits: 0,
+      },
+      rename_payees: {
+        renames: [{ payee_id: "p1", name: "Starbucks" }],
+      },
+      merge_payees: {
+        target_payee_id: "p1",
+        source_payee_ids: ["p2"],
+      },
+    };
+    const writeTools = tools
+      .filter((t) => !t.annotations?.readOnlyHint)
+      .map((t) => t.name)
+      .sort();
+    expect(Object.keys(writeArgs).sort()).toEqual(writeTools);
+
+    for (const [name, args] of Object.entries(writeArgs)) {
       const res = await client.callTool({ name, arguments: args });
       expect(res.isError, name).toBe(true);
       expect((res.content as Array<{ text: string }>)[0].text, name).toContain(
@@ -401,22 +391,15 @@ describe("tool calls", () => {
   });
 
   test("set_category_goals previews by default, then PATCHes only with apply: true", async () => {
-    const counseling = {
+    const counseling = makeCategory({
       id: "c1",
-      category_group_id: "g1",
       name: "Piano Lessons",
-      hidden: false,
-      internal: false,
-      deleted: false,
-      budgeted: 0,
-      activity: 0,
-      balance: 0,
       goal_type: "NEED",
       goal_target: 350000,
       goal_cadence: 1,
       goal_cadence_frequency: 1,
       goal_needs_whole_amount: true,
-    };
+    });
     fetchMock.mockImplementation(async (u: string, init?: RequestInit) => {
       const path = new URL(u).pathname;
       if (init?.method === "PATCH")
@@ -425,14 +408,7 @@ describe("tool calls", () => {
             category: { ...counseling, goal_type: null, goal_target: 0 },
           },
         });
-      if (path.endsWith("/settings"))
-        return json({
-          data: {
-            settings: {
-              currency_format: { iso_code: "USD", decimal_digits: 2 },
-            },
-          },
-        });
+      if (path.endsWith("/settings")) return json({ data: USD_SETTINGS });
       return json({
         data: {
           category_groups: [
@@ -448,6 +424,7 @@ describe("tool calls", () => {
       });
     });
     const client = await connect();
+    await client.listTools();
     const args = { changes: [{ category_id: "c1", remove_goal: true }] };
     const preview = await client.callTool({
       name: "set_category_goals",
@@ -485,30 +462,13 @@ describe("tool calls", () => {
       if (init?.method && init.method !== "GET")
         throw new Error(`unexpected ${init.method}`);
       const path = new URL(u).pathname;
-      if (path.endsWith("/settings"))
-        return json({
-          data: {
-            settings: {
-              currency_format: { iso_code: "USD", decimal_digits: 2 },
-            },
-          },
-        });
+      if (path.endsWith("/settings")) return json({ data: USD_SETTINGS });
       if (path.endsWith("/payees"))
         return json({
           data: {
             payees: [
-              {
-                id: "keep",
-                name: "Starbucks",
-                transfer_account_id: null,
-                deleted: false,
-              },
-              {
-                id: "dup",
-                name: "STARBUCKS #1",
-                transfer_account_id: null,
-                deleted: false,
-              },
+              makePayee({ id: "keep", name: "Starbucks" }),
+              makePayee({ id: "dup", name: "STARBUCKS #1" }),
             ],
           },
         });
@@ -517,29 +477,20 @@ describe("tool calls", () => {
       return json({
         data: {
           transactions: [
-            {
+            makeTx({
               id: "t1",
               date: "2026-10-01",
               amount: -5000,
-              memo: null,
-              cleared: "cleared",
-              approved: true,
-              flag_color: null,
               account_id: "a",
-              account_name: "Checking",
               payee_id: "dup",
               payee_name: "STARBUCKS #1",
-              category_id: null,
-              category_name: null,
-              transfer_account_id: null,
-              deleted: false,
-              subtransactions: [],
-            },
+            }),
           ],
         },
       });
     });
     const client = await connect();
+    await client.listTools();
     const res = await client.callTool({
       name: "merge_payees",
       arguments: { target_payee_id: "keep", source_payee_ids: ["dup"] },
@@ -555,64 +506,43 @@ describe("tool calls", () => {
   });
 
   describe("against one small plan", () => {
-    const category = (
-      id: string,
-      name: string,
-      extra: Record<string, unknown> = {},
-    ) => ({
-      id,
-      category_group_id: "g1",
-      category_group_name: "Subscriptions",
-      name,
-      hidden: false,
-      internal: false,
-      deleted: false,
-      budgeted: 0,
-      activity: 0,
-      balance: 0,
-      ...extra,
-    });
     const categories = [
-      category("c-net", "🎥 Netflix", {
+      makeCategory({
+        id: "c-net",
+        name: "🎥 Netflix",
         goal_type: "NEED",
         goal_target: 9820,
         goal_cadence: 1,
         goal_cadence_frequency: 1,
         goal_under_funded: 9820,
       }),
-      category("c-spo", "Spotify", {
+      makeCategory({
+        id: "c-spo",
+        name: "Spotify",
         goal_type: "NEED",
         goal_target: 14190,
         goal_cadence: 1,
         goal_cadence_frequency: 1,
       }),
-      category("c-food", "Groceries", { balance: -5000 }),
+      makeCategory({ id: "c-food", name: "Groceries", balance: -5000 }),
     ];
     const tx = (
       id: string,
       date: string,
       amount: number,
-      extra: Record<string, unknown> = {},
-    ) => ({
-      id,
-      date,
-      amount,
-      memo: null,
-      cleared: "cleared",
-      approved: true,
-      flag_color: null,
-      account_id: "a1",
-      account_name: "Checking",
-      payee_id: "p-priv",
-      payee_name: "Virtual Card",
-      category_id: "c-net",
-      category_name: "🎥 Netflix",
-      transfer_account_id: null,
-      import_id: `YNAB:${id}`,
-      deleted: false,
-      subtransactions: [],
-      ...extra,
-    });
+      extra: Partial<ReturnType<typeof makeTx>> = {},
+    ) =>
+      makeTx({
+        id,
+        date,
+        amount,
+        payee_id: "p-priv",
+        payee_name: "Virtual Card",
+        category_id: "c-net",
+        category_name: "🎥 Netflix",
+        import_id: `YNAB:${id}`,
+        ...extra,
+      });
     const transactions = [
       tx("t1", "2026-08-09", -9820),
       tx("t2", "2026-09-09", -9820),
@@ -696,14 +626,7 @@ describe("tool calls", () => {
               category: { ...categories[0], budgeted: 9820, balance: 9820 },
             },
           });
-        if (path.endsWith("/settings"))
-          return json({
-            data: {
-              settings: {
-                currency_format: { iso_code: "USD", decimal_digits: 2 },
-              },
-            },
-          });
+        if (path.endsWith("/settings")) return json({ data: USD_SETTINGS });
         if (path.endsWith("/categories"))
           return json({
             data: {
@@ -722,33 +645,20 @@ describe("tool calls", () => {
         if (path.endsWith("/payees"))
           return json({
             data: {
-              payees: [
-                {
-                  id: "p-priv",
-                  name: "Virtual Card",
-                  transfer_account_id: null,
-                  deleted: false,
-                },
-              ],
+              payees: [makePayee({ id: "p-priv", name: "Virtual Card" })],
             },
           });
         if (path.endsWith("/accounts"))
           return json({
             data: {
               accounts: [
-                {
+                makeAccount({
                   id: "a1",
                   name: "Checking",
-                  type: "checking",
-                  on_budget: true,
-                  closed: false,
-                  note: null,
                   balance: 1000,
                   cleared_balance: 900,
                   uncleared_balance: 100,
-                  transfer_payee_id: null,
-                  deleted: false,
-                },
+                }),
               ],
             },
           });
@@ -839,16 +749,11 @@ describe("tool calls", () => {
     });
 
     test("update_transactions sends the id a category_name resolves to and reports balances", async () => {
-      const client = await connect();
-      const res = await client.callTool({
-        name: "update_transactions",
-        arguments: {
-          updates: [
-            { transaction_id: "t5", category_name: "spotify", approved: true },
-          ],
-        },
+      const out = await call("update_transactions", {
+        updates: [
+          { transaction_id: "t5", category_name: "spotify", approved: true },
+        ],
       });
-      expect(res.isError).toBeFalsy();
       const patch = fetchMock.mock.calls.find(
         ([, init]) => init?.method === "PATCH",
       )!;
@@ -857,7 +762,7 @@ describe("tool calls", () => {
         category_id: "c-spo",
         approved: true,
       });
-      expect(res.structuredContent).toMatchObject({
+      expect(out).toMatchObject({
         after: {
           ready_to_assign: 7000,
           category_balances: [{ id: "c-spo", name: "Spotify" }],
@@ -866,12 +771,9 @@ describe("tool calls", () => {
     });
 
     test("assign_to_categories funds a goal by name", async () => {
-      const client = await connect();
-      const res = await client.callTool({
-        name: "assign_to_categories",
-        arguments: { moves: [{ category_name: "Netflix", fund_goal: true }] },
+      await call("assign_to_categories", {
+        moves: [{ category_name: "Netflix", fund_goal: true }],
       });
-      expect(res.isError).toBeFalsy();
       const patch = fetchMock.mock.calls.find(
         ([, init]) => init?.method === "PATCH",
       )!;

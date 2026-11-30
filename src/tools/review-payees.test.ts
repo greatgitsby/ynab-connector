@@ -4,7 +4,7 @@ import type {
   ScheduledTransaction,
   SubTransaction,
   Transaction,
-} from "../ynab";
+} from "../wire";
 import {
   computePayeeReview,
   payeeKey,

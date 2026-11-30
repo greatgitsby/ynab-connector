@@ -1,9 +1,8 @@
 import { z } from "zod";
 import { dateParam, includeIdsParam, planIdParam } from "../schemas";
-import type { McpServer } from "@modelcontextprotocol/server";
-import type { ScheduledTransaction, YnabClient } from "../ynab";
-import { ScheduledTransactionSchema } from "../wire";
-import { result, handleError, fmtMoney } from "../format";
+import { ScheduledTransactionSchema, type ScheduledTransaction } from "../wire";
+import { result, fmtMoney } from "../format";
+import type { ToolRegistrar } from "../tool";
 
 export const ScheduledTransactionListSchema = z.object({
   iso: z.string(),
@@ -50,41 +49,32 @@ const DESCRIPTION =
   "first; pass until_date (YYYY-MM-DD) to stop at a date. Amounts are " +
   "signed: outflows are negative.";
 
-export const registerListScheduledTransactions = (
-  server: McpServer,
-  getClient: () => YnabClient,
-) => {
-  server.registerTool(
+export const registerListScheduledTransactions = (tools: ToolRegistrar) => {
+  tools.read(
     "list_scheduled_transactions",
     {
       title: "List Scheduled Transactions",
       description: DESCRIPTION,
-      annotations: { readOnlyHint: true, openWorldHint: false },
       inputSchema: {
         plan_id: planIdParam,
         until_date: dateParam.optional(),
         include_ids: includeIdsParam,
       },
-      outputSchema: ScheduledTransactionListSchema.shape,
+      outputSchema: ScheduledTransactionListSchema,
     },
-    async ({ plan_id, until_date, include_ids }) => {
-      try {
-        const c = getClient();
-        const [{ data }, iso] = await Promise.all([
-          c.listScheduledTransactions(plan_id),
-          c.planIso(plan_id),
-        ]);
-        const list = computeScheduledTransactionList(
-          data.scheduled_transactions,
-          { untilDate: until_date, iso },
-        );
-        return result(
-          renderScheduledTransactionList(list, { includeIds: include_ids }),
-          list,
-        );
-      } catch (e) {
-        return handleError(e);
-      }
+    async ({ plan_id, until_date, include_ids }, c) => {
+      const [{ data }, iso] = await Promise.all([
+        c.listScheduledTransactions(plan_id),
+        c.planIso(plan_id),
+      ]);
+      const list = computeScheduledTransactionList(
+        data.scheduled_transactions,
+        { untilDate: until_date, iso },
+      );
+      return result(
+        renderScheduledTransactionList(list, { includeIds: include_ids }),
+        list,
+      );
     },
   );
 };

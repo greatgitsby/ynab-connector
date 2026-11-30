@@ -1,5 +1,5 @@
 import { describe, test, expect } from "bun:test";
-import type { ScheduledTransaction } from "../ynab";
+import type { ScheduledTransaction } from "../wire";
 import {
   computeScheduledTransactionList,
   renderScheduledTransactionList,

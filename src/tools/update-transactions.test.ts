@@ -1,5 +1,6 @@
 import { describe, test, expect, vi } from "bun:test";
-import { YnabError, type Transaction, type YnabClient } from "../ynab";
+import { YnabError, type YnabClient } from "../ynab";
+import type { Transaction } from "../wire";
 import {
   applyUpdateTransactions,
   buildBulkRow,

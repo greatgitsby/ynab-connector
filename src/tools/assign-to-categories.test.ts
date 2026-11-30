@@ -1,10 +1,6 @@
 import { describe, test, expect, vi } from "bun:test";
-import {
-  YnabError,
-  type Category,
-  type MonthDetail,
-  type YnabClient,
-} from "../ynab";
+import { YnabError, type YnabClient } from "../ynab";
+import type { Category, MonthDetail } from "../wire";
 import {
   applyAssignToCategories,
   expandFundUnderfunded,

@@ -1,14 +1,14 @@
 import { z } from "zod";
 import { includeIdsParam, monthParam, planIdParam } from "../schemas";
-import type { McpServer } from "@modelcontextprotocol/server";
-import type { PlanDetail, Transaction, YnabClient } from "../ynab";
+import type { PlanDetail, Transaction } from "../wire";
 import {
   monthEndDate,
   resolveMonthRange,
   resolveMonthWindow,
 } from "../month-window";
 import { isInflowRta, isUncategorizedInternal } from "../predicates";
-import { result, handleError, padMoney } from "../format";
+import { result, padMoney } from "../format";
+import type { ToolRegistrar } from "../tool";
 
 const MonthlySchema = z.record(z.string(), z.number());
 
@@ -56,24 +56,11 @@ export interface ComputeOpts {
   until: string;
 }
 
-interface PayeeIncomeAgg {
-  label: string;
-  monthly: Map<string, number>;
-}
-interface ExpenseCategoryAgg {
-  id: string;
-  label: string;
-  groupName: string;
-  monthly: Map<string, number>;
-}
-interface ExpenseGroupAgg {
-  name: string;
-  rows: ExpenseCategoryAgg[];
-  monthly: Map<string, number>;
-}
+const sumValues = (m: Record<string, number>): number =>
+  Object.values(m).reduce((s, v) => s + v, 0);
 
-const mapToRecord = (m: Map<string, number>): Record<string, number> =>
-  Object.fromEntries(m);
+const hasNonZero = (m: Record<string, number>): boolean =>
+  Object.values(m).some((v) => v !== 0);
 
 export const computeIncomeExpensePivot = (
   plan: PlanDetail,
@@ -88,28 +75,21 @@ export const computeIncomeExpensePivot = (
 
   // Locate the Inflow: Ready to Assign category id by scanning per-month
   // categories (category_groups[].categories comes back null on /plans/{id}).
-  let inflowRtaId: string | null = null;
-  for (const m of monthsInWindow) {
-    for (const cat of m.categories ?? []) {
-      if (isInflowRta(cat)) {
-        inflowRtaId = cat.id;
-        break;
-      }
-    }
-    if (inflowRtaId) break;
-  }
+  const inflowRtaId =
+    monthsInWindow.flatMap((m) => m.categories ?? []).find(isInflowRta)?.id ??
+    null;
 
-  const incomeByPayee = new Map<string, PayeeIncomeAgg>();
+  const incomeByPayee = new Map<string, PayeeIncomeRow>();
   const addIncome = (payee: string | null, date: string, amount: number) => {
     const mKey = `${date.slice(0, 7)}-01`;
     if (!winSet.has(mKey)) return;
-    const key = payee ?? "(no payee)";
-    let row = incomeByPayee.get(key);
+    const label = payee ?? "(no payee)";
+    let row = incomeByPayee.get(label);
     if (!row) {
-      row = { label: key, monthly: new Map() };
-      incomeByPayee.set(key, row);
+      row = { label, monthly: {} };
+      incomeByPayee.set(label, row);
     }
-    row.monthly.set(mKey, (row.monthly.get(mKey) ?? 0) + amount);
+    row.monthly[mKey] = (row.monthly[mKey] ?? 0) + amount;
   };
   if (inflowRtaId) {
     for (const t of transactions) {
@@ -139,97 +119,81 @@ export const computeIncomeExpensePivot = (
     else groupOrder.push(grp.name);
   }
 
-  const expenseRows = new Map<string, ExpenseCategoryAgg>();
-  let uncategorized: ExpenseCategoryAgg | null = null;
+  const expenseRows = new Map<string, ExpenseCategoryRow>();
+  let uncategorized: ExpenseCategoryRow | null = null;
   for (const m of monthsInWindow) {
     for (const cat of m.categories ?? []) {
-      if (cat.deleted || cat.hidden) continue;
-      if (isInflowRta(cat)) continue;
+      if (cat.deleted || cat.hidden || isInflowRta(cat)) continue;
       if (isUncategorizedInternal(cat)) {
-        if (!uncategorized) {
-          uncategorized = {
-            id: cat.id,
-            label: "Uncategorized Transactions",
-            groupName: "",
-            monthly: new Map(),
-          };
-        }
-        uncategorized.monthly.set(m.month, cat.activity);
+        uncategorized ??= {
+          id: cat.id,
+          label: "Uncategorized Transactions",
+          group_name: "",
+          monthly: {},
+        };
+        uncategorized.monthly[m.month] = cat.activity;
         continue;
       }
       if (hiddenGroupIds.has(cat.category_group_id)) continue;
-      const groupName =
+      const group_name =
         groupNameById.get(cat.category_group_id) ?? "(no group)";
       let row = expenseRows.get(cat.id);
       if (!row) {
-        row = { id: cat.id, label: cat.name, groupName, monthly: new Map() };
+        row = { id: cat.id, label: cat.name, group_name, monthly: {} };
         expenseRows.set(cat.id, row);
       }
-      row.monthly.set(m.month, cat.activity);
+      row.monthly[m.month] = cat.activity;
     }
   }
   for (const [id, row] of expenseRows) {
-    if (![...row.monthly.values()].some((v) => v !== 0)) {
-      expenseRows.delete(id);
-    }
+    if (!hasNonZero(row.monthly)) expenseRows.delete(id);
   }
-  if (
-    uncategorized &&
-    ![...uncategorized.monthly.values()].some((v) => v !== 0)
-  ) {
+  if (uncategorized && !hasNonZero(uncategorized.monthly)) {
     uncategorized = null;
   }
 
-  const incomeTotal = new Map<string, number>();
+  const incomeTotal: Record<string, number> = {};
   for (const r of incomeByPayee.values()) {
     for (const k of window) {
-      incomeTotal.set(k, (incomeTotal.get(k) ?? 0) + (r.monthly.get(k) ?? 0));
+      incomeTotal[k] = (incomeTotal[k] ?? 0) + (r.monthly[k] ?? 0);
     }
   }
-  const incomeRowsSorted = [...incomeByPayee.values()].sort((a, b) => {
-    const at = [...a.monthly.values()].reduce((s, v) => s + v, 0);
-    const bt = [...b.monthly.values()].reduce((s, v) => s + v, 0);
-    return bt - at;
-  });
+  const incomeRowsSorted = [...incomeByPayee.values()].sort(
+    (a, b) => sumValues(b.monthly) - sumValues(a.monthly),
+  );
 
-  const rowsByGroup = new Map<string, ExpenseCategoryAgg[]>();
+  const rowsByGroup = new Map<string, ExpenseCategoryRow[]>();
   for (const row of expenseRows.values()) {
-    const arr = rowsByGroup.get(row.groupName);
+    const arr = rowsByGroup.get(row.group_name);
     if (arr) arr.push(row);
-    else rowsByGroup.set(row.groupName, [row]);
+    else rowsByGroup.set(row.group_name, [row]);
   }
-  const expenseTotal = new Map<string, number>();
+  const expenseTotal: Record<string, number> = {};
   if (uncategorized) {
     for (const k of window) {
-      expenseTotal.set(
-        k,
-        (expenseTotal.get(k) ?? 0) + (uncategorized.monthly.get(k) ?? 0),
-      );
+      expenseTotal[k] =
+        (expenseTotal[k] ?? 0) + (uncategorized.monthly[k] ?? 0);
     }
   }
-  const groups: ExpenseGroupAgg[] = [];
+  const groups: ExpenseGroup[] = [];
   for (const groupName of groupOrder) {
     const rows = rowsByGroup.get(groupName);
     if (!rows?.length) continue;
-    rows.sort((a, b) => {
-      const at = [...a.monthly.values()].reduce((s, v) => s + v, 0);
-      const bt = [...b.monthly.values()].reduce((s, v) => s + v, 0);
-      return at - bt;
-    });
-    const groupMonthly = new Map<string, number>();
+    rows.sort((a, b) => sumValues(a.monthly) - sumValues(b.monthly));
+    const monthly: Record<string, number> = {};
     for (const r of rows) {
       for (const k of window) {
-        const v = r.monthly.get(k) ?? 0;
-        groupMonthly.set(k, (groupMonthly.get(k) ?? 0) + v);
-        expenseTotal.set(k, (expenseTotal.get(k) ?? 0) + v);
+        const v = r.monthly[k] ?? 0;
+        monthly[k] = (monthly[k] ?? 0) + v;
+        expenseTotal[k] = (expenseTotal[k] ?? 0) + v;
       }
     }
-    groups.push({ name: groupName, rows, monthly: groupMonthly });
+    groups.push({ name: groupName, rows, monthly });
   }
 
-  const netByMonth = new Map<string, number>();
+  const netByMonth: Record<string, number> = {};
   for (const k of window) {
-    netByMonth.set(k, (incomeTotal.get(k) ?? 0) + (expenseTotal.get(k) ?? 0));
+    netByMonth[k] = (incomeTotal[k] ?? 0) + (expenseTotal[k] ?? 0);
   }
 
   return {
@@ -237,35 +201,10 @@ export const computeIncomeExpensePivot = (
     iso,
     window,
     truncation_note: win.truncation_note,
-    income: {
-      rows: incomeRowsSorted.map((r) => ({
-        label: r.label,
-        monthly: mapToRecord(r.monthly),
-      })),
-      monthly: mapToRecord(incomeTotal),
-    },
-    uncategorized: uncategorized
-      ? {
-          id: uncategorized.id,
-          label: uncategorized.label,
-          group_name: uncategorized.groupName,
-          monthly: mapToRecord(uncategorized.monthly),
-        }
-      : null,
-    groups: groups.map((g) => ({
-      name: g.name,
-      rows: g.rows.map((r) => ({
-        id: r.id,
-        label: r.label,
-        group_name: r.groupName,
-        monthly: mapToRecord(r.monthly),
-      })),
-      monthly: mapToRecord(g.monthly),
-    })),
-    totals: {
-      expense: mapToRecord(expenseTotal),
-      net: mapToRecord(netByMonth),
-    },
+    income: { rows: incomeRowsSorted, monthly: incomeTotal },
+    uncategorized,
+    groups,
+    totals: { expense: expenseTotal, net: netByMonth },
   };
 };
 
@@ -367,47 +306,38 @@ const DESCRIPTION =
   "Net Income is Total Income plus Total Expense for each month; expense " +
   "activity is already negative.";
 
-export const registerReflectIncomeExpense = (
-  server: McpServer,
-  getClient: () => YnabClient,
-) => {
-  server.registerTool(
+export const registerReflectIncomeExpense = (tools: ToolRegistrar) => {
+  tools.read(
     "reflect_income_expense",
     {
       title: "Reflect: Income vs Expense",
       description: DESCRIPTION,
-      annotations: { readOnlyHint: true, openWorldHint: false },
       inputSchema: {
         plan_id: planIdParam,
         since_month: monthParam.optional(),
         until_month: monthParam.optional().default("current"),
         include_ids: includeIdsParam,
       },
-      outputSchema: IncomeExpensePivotSchema.shape,
+      outputSchema: IncomeExpensePivotSchema,
     },
-    async ({ plan_id, since_month, until_month, include_ids }) => {
-      try {
-        const c = getClient();
-        const range = resolveMonthRange(since_month, until_month, 3);
-        const [planRes, txRes] = await Promise.all([
-          c.getPlan(plan_id),
-          c.listTransactions(plan_id, {
-            sinceDate: range.since,
-            untilDate: monthEndDate(range.until),
-          }),
-        ]);
-        const pivot = computeIncomeExpensePivot(
-          planRes.data.plan,
-          txRes.data.transactions,
-          range,
-        );
-        return result(
-          renderIncomeExpensePivot(pivot, { includeIds: include_ids }),
-          pivot,
-        );
-      } catch (e) {
-        return handleError(e);
-      }
+    async ({ plan_id, since_month, until_month, include_ids }, c) => {
+      const range = resolveMonthRange(since_month, until_month, 3);
+      const [planRes, txRes] = await Promise.all([
+        c.getPlan(plan_id),
+        c.listTransactions(plan_id, {
+          sinceDate: range.since,
+          untilDate: monthEndDate(range.until),
+        }),
+      ]);
+      const pivot = computeIncomeExpensePivot(
+        planRes.data.plan,
+        txRes.data.transactions,
+        range,
+      );
+      return result(
+        renderIncomeExpensePivot(pivot, { includeIds: include_ids }),
+        pivot,
+      );
     },
   );
 };

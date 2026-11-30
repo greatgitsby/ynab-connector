@@ -1,13 +1,8 @@
 import { z } from "zod";
 import { includeIdsParam, planIdParam } from "../schemas";
-import type { McpServer } from "@modelcontextprotocol/server";
-import type {
-  Payee,
-  ScheduledTransaction,
-  Transaction,
-  YnabClient,
-} from "../ynab";
-import { handleError, result } from "../format";
+import type { Payee, ScheduledTransaction, Transaction } from "../wire";
+import { result } from "../format";
+import type { ToolRegistrar } from "../tool";
 
 const PayeeUsageSchema = z.object({
   id: z.string(),
@@ -300,16 +295,12 @@ const DESCRIPTION =
   "Payees, Delete All). Transfer payees are left out. Reads every " +
   "transaction in the plan.";
 
-export const registerReviewPayees = (
-  server: McpServer,
-  getClient: () => YnabClient,
-) => {
-  server.registerTool(
+export const registerReviewPayees = (tools: ToolRegistrar) => {
+  tools.read(
     "review_payees",
     {
       title: "Review Payees",
       description: DESCRIPTION,
-      annotations: { readOnlyHint: true, openWorldHint: false },
       inputSchema: {
         plan_id: planIdParam,
         show: z
@@ -343,27 +334,25 @@ export const registerReviewPayees = (
           ),
         include_ids: includeIdsParam,
       },
-      outputSchema: PayeeReviewSchema.shape,
+      outputSchema: PayeeReviewSchema,
     },
-    async ({ plan_id, show, query, offset, limit, max_uses, include_ids }) => {
-      try {
-        const c = getClient();
-        const [payees, transactions, scheduled] = await Promise.all([
-          c.listPayees(plan_id),
-          c.listTransactions(plan_id),
-          c.listScheduledTransactions(plan_id),
-        ]);
-        const opts = { maxUses: max_uses, query, show, offset, limit };
-        const review = computePayeeReview(
-          payees.data.payees,
-          transactions.data.transactions,
-          scheduled.data.scheduled_transactions,
-          opts,
-        );
-        return result(renderPayeeReview(review, opts, include_ids), review);
-      } catch (e) {
-        return handleError(e);
-      }
+    async (
+      { plan_id, show, query, offset, limit, max_uses, include_ids },
+      c,
+    ) => {
+      const [payees, transactions, scheduled] = await Promise.all([
+        c.listPayees(plan_id),
+        c.listTransactions(plan_id),
+        c.listScheduledTransactions(plan_id),
+      ]);
+      const opts = { maxUses: max_uses, query, show, offset, limit };
+      const review = computePayeeReview(
+        payees.data.payees,
+        transactions.data.transactions,
+        scheduled.data.scheduled_transactions,
+        opts,
+      );
+      return result(renderPayeeReview(review, opts, include_ids), review);
     },
   );
 };

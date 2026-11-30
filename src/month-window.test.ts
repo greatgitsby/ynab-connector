@@ -6,7 +6,7 @@ import {
   afterEach,
   setSystemTime,
 } from "bun:test";
-import type { MonthDetail } from "./ynab";
+import type { MonthDetail } from "./wire";
 import {
   addMonths,
   monthEndDate,

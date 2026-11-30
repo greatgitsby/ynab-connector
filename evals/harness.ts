@@ -2,6 +2,13 @@ import { setSystemTime, vi } from "bun:test";
 import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { buildServer } from "../src/server";
+import {
+  USD_SETTINGS,
+  makeAccount,
+  makeCategory,
+  makePayee,
+  makeTx,
+} from "../src/test-fixtures";
 import type { FixtureCategory, FixtureTx } from "./fixtures/subscription-scan";
 
 export const TODAY = "2026-11-22";
@@ -25,15 +32,11 @@ const json = (body: unknown, status = 200) =>
 
 const wireTx = (t: FixtureTx) => {
   const account = t.account ?? "Apple Card";
-  return {
+  return makeTx({
     id: t.id,
     date: t.date,
     amount: t.amount,
     memo: t.memo ?? null,
-    cleared: "cleared",
-    approved: true,
-    flag_color: null,
-    flag_name: null,
     account_id: accountId(account),
     account_name: account,
     payee_id: payeeId(t.payee),
@@ -41,13 +44,7 @@ const wireTx = (t: FixtureTx) => {
     category_id: t.parts ? null : t.category && categoryId(t.category),
     category_name: t.parts ? "Split" : t.category,
     transfer_account_id: t.transfer ? accountId("Savings") : null,
-    transfer_transaction_id: null,
-    matched_transaction_id: null,
     import_id: `YNAB:${t.amount}:${t.date}:1`,
-    import_payee_name: null,
-    import_payee_name_original: null,
-    debt_transaction_type: null,
-    deleted: false,
     subtransactions: (t.parts ?? []).map((p, i) => ({
       id: `${t.id}-s${i}`,
       transaction_id: t.id,
@@ -61,7 +58,7 @@ const wireTx = (t: FixtureTx) => {
       transfer_transaction_id: null,
       deleted: false,
     })),
-  };
+  });
 };
 
 const wireCategory = (c: FixtureCategory, txs: FixtureTx[], month: string) => {
@@ -73,13 +70,11 @@ const wireCategory = (c: FixtureCategory, txs: FixtureTx[], month: string) => {
     .filter((p) => p.category === c.name)
     .reduce((a, p) => a + p.amount, 0);
   const budgeted = c.goal_target ?? 0;
-  return {
+  return makeCategory({
     id: categoryId(c.name),
     category_group_id: `g-${slug(c.group)}`,
     category_group_name: c.group,
     name: c.name,
-    hidden: false,
-    internal: false,
     note: null,
     budgeted,
     activity,
@@ -90,20 +85,14 @@ const wireCategory = (c: FixtureCategory, txs: FixtureTx[], month: string) => {
     goal_cadence_frequency: c.goal_target ? 1 : null,
     goal_under_funded: c.goal_target ? 0 : null,
     goal_overall_left: c.goal_target ? 0 : null,
-    deleted: false,
-  };
+  });
 };
 
 const fakeYnab =
   (txs: FixtureTx[], cats: FixtureCategory[]) => async (u: string | URL) => {
     const url = new URL(String(u));
     const path = url.pathname.replace(/^\/v1\/plans\/[^/]+/, "");
-    if (path === "/settings")
-      return json({
-        data: {
-          settings: { currency_format: { iso_code: "USD", decimal_digits: 2 } },
-        },
-      });
+    if (path === "/settings") return json({ data: USD_SETTINGS });
     if (path === "/categories") {
       const groups = [...new Set(cats.map((c) => c.group))].map((g) => ({
         id: `g-${slug(g)}`,
@@ -121,12 +110,7 @@ const fakeYnab =
       const names = [...new Set(txs.map((t) => t.payee))];
       return json({
         data: {
-          payees: names.map((name) => ({
-            id: payeeId(name),
-            name,
-            transfer_account_id: null,
-            deleted: false,
-          })),
+          payees: names.map((name) => makePayee({ id: payeeId(name), name })),
         },
       });
     }
@@ -134,19 +118,9 @@ const fakeYnab =
       const names = [...new Set(txs.map((t) => t.account ?? "Apple Card"))];
       return json({
         data: {
-          accounts: names.map((name) => ({
-            id: accountId(name),
-            name,
-            type: "checking",
-            on_budget: true,
-            closed: false,
-            note: null,
-            balance: 0,
-            cleared_balance: 0,
-            uncleared_balance: 0,
-            transfer_payee_id: null,
-            deleted: false,
-          })),
+          accounts: names.map((name) =>
+            makeAccount({ id: accountId(name), name }),
+          ),
         },
       });
     }

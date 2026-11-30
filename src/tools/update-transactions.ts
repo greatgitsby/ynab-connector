@@ -1,27 +1,27 @@
 import { z } from "zod";
 import { planIdParam } from "../schemas";
-import type { McpServer } from "@modelcontextprotocol/server";
 import {
   FLAG_COLORS,
-  type CategoryGroup,
-  type MonthDetail,
   type SaveSubTransaction,
   type SaveTransactionWithId,
-  type Transaction,
   type YnabClient,
 } from "../ynab";
-import { TransactionSchema } from "../wire";
 import {
+  TransactionSchema,
+  type CategoryGroup,
+  type MonthDetail,
+  type Transaction,
+} from "../wire";
+import {
+  batchHeader,
+  errorMessage,
   fmtMoney,
   fmtSplitLines,
-  handleError,
   result,
-  scopeDeniedError,
-  errorMessage,
 } from "../format";
-import type { Props } from "../ynab-auth";
 import { isSplitTx } from "../predicates";
 import { categoryRefs, resolveOne } from "../resolve";
+import type { ToolRegistrar } from "../tool";
 
 const subSchema = z.object({
   amount_milliunits: z.number().int(),
@@ -69,7 +69,7 @@ const updateSchema = z
 
 export type UpdateTransactionInput = z.infer<typeof updateSchema>;
 
-const UpdateTransactionResultSchema = z.discriminatedUnion("ok", [
+export const UpdateTransactionResultSchema = z.discriminatedUnion("ok", [
   z.object({
     ok: z.literal(true),
     transaction_id: z.string(),
@@ -341,9 +341,7 @@ export const renderUpdateTransactionsResult = (
   out: UpdateTransactionsResult,
   iso: string,
 ): string => {
-  const okCount = out.results.filter((r) => r.ok).length;
-  const errCount = out.results.length - okCount;
-  const header = `## Updated ${okCount} / ${out.results.length} transaction${out.results.length === 1 ? "" : "s"}${errCount ? ` (${errCount} error${errCount === 1 ? "" : "s"})` : ""}`;
+  const header = batchHeader("Updated", out.results, "transaction");
   const lines = out.results.flatMap((r) => {
     if (!r.ok) return [`- [error] tx ${r.transaction_id}: ${r.error}`];
     return [
@@ -401,37 +399,22 @@ const DESCRIPTION =
   "category the updated transactions now use. Requires write access; a read-only connection must be " +
   "reconnected to use this tool.";
 
-export const registerUpdateTransactions = (
-  server: McpServer,
-  getClient: () => YnabClient,
-  getProps: () => Props,
-) => {
-  server.registerTool(
+export const registerUpdateTransactions = (tools: ToolRegistrar) => {
+  tools.write(
     "update_transactions",
     {
       title: "Update Transactions",
       description: DESCRIPTION,
-      annotations: {
-        readOnlyHint: false,
-        destructiveHint: true,
-        idempotentHint: true,
-        openWorldHint: true,
-      },
       inputSchema: {
         plan_id: planIdParam,
         updates: z.array(updateSchema).min(1),
       },
+      outputSchema: UpdateTransactionsResultSchema,
     },
-    async ({ plan_id, updates }) => {
-      if (!getProps().canWrite) return scopeDeniedError();
-      try {
-        const c = getClient();
-        const iso = await c.planIso(plan_id);
-        const out = await applyUpdateTransactions(c, plan_id, updates);
-        return result(renderUpdateTransactionsResult(out, iso), out);
-      } catch (e) {
-        return handleError(e);
-      }
+    async ({ plan_id, updates }, c) => {
+      const iso = await c.planIso(plan_id);
+      const out = await applyUpdateTransactions(c, plan_id, updates);
+      return result(renderUpdateTransactionsResult(out, iso), out);
     },
   );
 };

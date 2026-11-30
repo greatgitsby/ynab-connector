@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { Transaction } from "./ynab";
+import type { Transaction } from "./wire";
 import { flattenTransactions, pickRow } from "./rows";
 
 const tx = (over: Partial<Transaction>): Transaction => ({

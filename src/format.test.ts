@@ -1,5 +1,6 @@
 import { describe, test, expect } from "bun:test";
-import { YnabError, type Category, type Transaction } from "./ynab";
+import { YnabError } from "./ynab";
+import type { Category, Transaction } from "./wire";
 import {
   text,
   handleError,

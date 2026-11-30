@@ -1,5 +1,5 @@
 import { describe, test, expect } from "bun:test";
-import type { Account, Category, MonthDetail, Transaction } from "../ynab";
+import type { Account, Category, MonthDetail, Transaction } from "../wire";
 import { computeSnapshot, SnapshotSchema } from "./get-snapshot";
 
 const account = (overrides: Partial<Account>): Account => ({

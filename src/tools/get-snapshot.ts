@@ -1,8 +1,7 @@
 import { z } from "zod";
 import { includeIdsParam, planIdParam } from "../schemas";
-import type { McpServer } from "@modelcontextprotocol/server";
-import type { Account, MonthDetail, Transaction, YnabClient } from "../ynab";
-import { fmtMoney, handleError, result } from "../format";
+import type { Account, MonthDetail, Transaction } from "../wire";
+import { fmtMoney, result } from "../format";
 import {
   RowSchema,
   fmtRowLine,
@@ -13,6 +12,7 @@ import {
 import { addDays, todayIso } from "../month-window";
 import { computeTriageInbox } from "./triage-inbox";
 import { isTrackingAccount } from "../predicates";
+import type { ToolRegistrar } from "../tool";
 
 const CategoryAmountSchema = z.object({
   id: z.string(),
@@ -189,51 +189,42 @@ const DESCRIPTION =
   "and transactions imported in the last `recent_days` days. Same inbox rules as triage_inbox (tracking accounts and approved transfers left out), " +
   "which shows full YNAB objects instead. Rows per section are capped by max_rows; counts cover everything.";
 
-export const registerGetSnapshot = (
-  server: McpServer,
-  getClient: () => YnabClient,
-) => {
-  server.registerTool(
+export const registerGetSnapshot = (tools: ToolRegistrar) => {
+  tools.read(
     "get_snapshot",
     {
       title: "Get Snapshot",
       description: DESCRIPTION,
-      annotations: { readOnlyHint: true, openWorldHint: false },
       inputSchema: {
         plan_id: planIdParam,
         max_rows: z.number().int().min(0).max(500).optional().default(50),
         recent_days: z.number().int().min(1).max(60).optional().default(7),
         include_ids: includeIdsParam,
       },
-      outputSchema: SnapshotSchema.shape,
+      outputSchema: SnapshotSchema,
     },
-    async ({ plan_id, max_rows, recent_days, include_ids }) => {
-      try {
-        const c = getClient();
-        const recentSince = addDays(todayIso(), -recent_days);
-        const [uncat, unapproved, recent, month, accounts, iso] =
-          await Promise.all([
-            c.listTransactions(plan_id, { type: "uncategorized" }),
-            c.listTransactions(plan_id, { type: "unapproved" }),
-            c.listTransactions(plan_id, { sinceDate: recentSince }),
-            c.getMonth(plan_id, "current"),
-            c.listAccounts(plan_id),
-            c.planIso(plan_id),
-          ]);
-        const s = computeSnapshot(
-          {
-            uncategorized: uncat.data.transactions,
-            unapproved: unapproved.data.transactions,
-            recent: recent.data.transactions,
-            month: month.data.month,
-            accounts: accounts.data.accounts,
-          },
-          { iso, maxRows: max_rows, recentSince },
-        );
-        return result(renderSnapshot(s, { includeIds: include_ids }), s);
-      } catch (e) {
-        return handleError(e);
-      }
+    async ({ plan_id, max_rows, recent_days, include_ids }, c) => {
+      const recentSince = addDays(todayIso(), -recent_days);
+      const [uncat, unapproved, recent, month, accounts, iso] =
+        await Promise.all([
+          c.listTransactions(plan_id, { type: "uncategorized" }),
+          c.listTransactions(plan_id, { type: "unapproved" }),
+          c.listTransactions(plan_id, { sinceDate: recentSince }),
+          c.getMonth(plan_id, "current"),
+          c.listAccounts(plan_id),
+          c.planIso(plan_id),
+        ]);
+      const s = computeSnapshot(
+        {
+          uncategorized: uncat.data.transactions,
+          unapproved: unapproved.data.transactions,
+          recent: recent.data.transactions,
+          month: month.data.month,
+          accounts: accounts.data.accounts,
+        },
+        { iso, maxRows: max_rows, recentSince },
+      );
+      return result(renderSnapshot(s, { includeIds: include_ids }), s);
     },
   );
 };

@@ -1,4 +1,4 @@
-import type { Category, CategoryGroup } from "../ynab";
+import type { Category, CategoryGroup } from "../wire";
 
 const cat = (
   id: string,

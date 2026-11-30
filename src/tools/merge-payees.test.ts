@@ -1,12 +1,11 @@
 import { describe, test, expect, vi } from "bun:test";
-import {
-  YnabError,
-  type Payee,
-  type ScheduledTransaction,
-  type SubTransaction,
-  type Transaction,
-  type YnabClient,
-} from "../ynab";
+import { YnabError, type YnabClient } from "../ynab";
+import type {
+  Payee,
+  ScheduledTransaction,
+  SubTransaction,
+  Transaction,
+} from "../wire";
 import {
   applyMerge,
   MergePayeesResultSchema,

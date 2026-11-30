@@ -1,11 +1,13 @@
 import { z } from "zod";
 import { includeIdsParam, planIdParam } from "../schemas";
-import { CategorySchema, TransactionSchema } from "../wire";
-import type { McpServer } from "@modelcontextprotocol/server";
-import type { MonthDetail, Transaction, YnabClient } from "../ynab";
+import {
+  CategorySchema,
+  TransactionSchema,
+  type MonthDetail,
+  type Transaction,
+} from "../wire";
 import {
   result,
-  handleError,
   fmtMoney,
   pushSection,
   fmtCategoryLine,
@@ -17,6 +19,7 @@ import {
   isInboxableTx,
   isTrackingAccount,
 } from "../predicates";
+import type { ToolRegistrar } from "../tool";
 
 const UnderfundedGoalRowSchema = z.object({
   id: z.string(),
@@ -155,16 +158,12 @@ export const renderTriageInbox = (
 const DESCRIPTION =
   "What needs attention today, in one call: ready-to-assign, uncategorized transactions, auto-categorized transactions awaiting review, and this month's overspent categories and underfunded goals. The 'auto-categorized' categories are YNAB's guesses and often need correcting before approval. A transaction that is both uncategorized and unapproved appears only under 'uncategorized'. Tracking (off-budget) accounts such as brokerage or retirement accounts are left out: their transactions never take a category.";
 
-export const registerTriageInbox = (
-  server: McpServer,
-  getClient: () => YnabClient,
-) => {
-  server.registerTool(
+export const registerTriageInbox = (tools: ToolRegistrar) => {
+  tools.read(
     "triage_inbox",
     {
       title: "Triage Inbox",
       description: DESCRIPTION,
-      annotations: { readOnlyHint: true, openWorldHint: false },
       inputSchema: {
         plan_id: planIdParam,
         max_per_section: z
@@ -176,38 +175,33 @@ export const registerTriageInbox = (
           .default(25),
         include_ids: includeIdsParam,
       },
-      outputSchema: TriageInboxSchema.shape,
+      outputSchema: TriageInboxSchema,
     },
-    async ({ plan_id, max_per_section, include_ids }) => {
-      try {
-        const c = getClient();
-        const [uncatRes, unapprovedRes, monthRes, accountsRes, iso] =
-          await Promise.all([
-            c.listTransactions(plan_id, { type: "uncategorized" }),
-            c.listTransactions(plan_id, { type: "unapproved" }),
-            c.getMonth(plan_id, "current"),
-            c.listAccounts(plan_id),
-            c.planIso(plan_id),
-          ]);
-        const trackingAccountIds = new Set(
-          accountsRes.data.accounts.filter(isTrackingAccount).map((a) => a.id),
-        );
-        const inbox = computeTriageInbox(
-          uncatRes.data.transactions,
-          unapprovedRes.data.transactions,
-          monthRes.data.month,
-          { iso, trackingAccountIds },
-        );
-        return result(
-          renderTriageInbox(inbox, {
-            maxPerSection: max_per_section,
-            includeIds: include_ids,
-          }),
-          inbox,
-        );
-      } catch (e) {
-        return handleError(e);
-      }
+    async ({ plan_id, max_per_section, include_ids }, c) => {
+      const [uncatRes, unapprovedRes, monthRes, accountsRes, iso] =
+        await Promise.all([
+          c.listTransactions(plan_id, { type: "uncategorized" }),
+          c.listTransactions(plan_id, { type: "unapproved" }),
+          c.getMonth(plan_id, "current"),
+          c.listAccounts(plan_id),
+          c.planIso(plan_id),
+        ]);
+      const trackingAccountIds = new Set(
+        accountsRes.data.accounts.filter(isTrackingAccount).map((a) => a.id),
+      );
+      const inbox = computeTriageInbox(
+        uncatRes.data.transactions,
+        unapprovedRes.data.transactions,
+        monthRes.data.month,
+        { iso, trackingAccountIds },
+      );
+      return result(
+        renderTriageInbox(inbox, {
+          maxPerSection: max_per_section,
+          includeIds: include_ids,
+        }),
+        inbox,
+      );
     },
   );
 };

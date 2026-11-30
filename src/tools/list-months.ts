@@ -1,10 +1,9 @@
 import { z } from "zod";
 import { monthParam, planIdParam } from "../schemas";
-import type { McpServer } from "@modelcontextprotocol/server";
-import type { MonthSummary, YnabClient } from "../ynab";
-import { MonthSummarySchema } from "../wire";
-import { result, handleError, padMoney } from "../format";
+import { MonthSummarySchema, type MonthSummary } from "../wire";
+import { result, padMoney } from "../format";
 import { resolveMonthRange } from "../month-window";
+import type { ToolRegistrar } from "../tool";
 
 export const MonthListSchema = z.object({
   iso: z.string(),
@@ -48,36 +47,27 @@ const DESCRIPTION =
   "per-category amounts use get_month (one month) or reflect_income_expense " +
   "(many months).";
 
-export const registerListMonths = (
-  server: McpServer,
-  getClient: () => YnabClient,
-) => {
-  server.registerTool(
+export const registerListMonths = (tools: ToolRegistrar) => {
+  tools.read(
     "list_months",
     {
       title: "List Months",
       description: DESCRIPTION,
-      annotations: { readOnlyHint: true, openWorldHint: false },
       inputSchema: {
         plan_id: planIdParam,
         since_month: monthParam.optional(),
         until_month: monthParam.optional().default("current"),
       },
-      outputSchema: MonthListSchema.shape,
+      outputSchema: MonthListSchema,
     },
-    async ({ plan_id, since_month, until_month }) => {
-      try {
-        const c = getClient();
-        const [{ data }, iso] = await Promise.all([
-          c.listMonths(plan_id),
-          c.planIso(plan_id),
-        ]);
-        const range = resolveMonthRange(since_month, until_month, 12);
-        const list = computeMonthList(data.months, { ...range, iso });
-        return result(renderMonthList(list), list);
-      } catch (e) {
-        return handleError(e);
-      }
+    async ({ plan_id, since_month, until_month }, c) => {
+      const [{ data }, iso] = await Promise.all([
+        c.listMonths(plan_id),
+        c.planIso(plan_id),
+      ]);
+      const range = resolveMonthRange(since_month, until_month, 12);
+      const list = computeMonthList(data.months, { ...range, iso });
+      return result(renderMonthList(list), list);
     },
   );
 };

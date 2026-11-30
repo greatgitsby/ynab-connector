@@ -1,19 +1,18 @@
 import { z } from "zod";
 import { monthParam, planIdParam } from "../schemas";
-import type { McpServer } from "@modelcontextprotocol/server";
-import type { Category, MonthDetail, YnabClient } from "../ynab";
+import type { YnabClient } from "../ynab";
+import type { Category, MonthDetail } from "../wire";
 import {
-  fmtMoney,
-  handleError,
-  result,
-  scopeDeniedError,
-  text,
+  batchHeader,
   errorMessage,
+  fmtMoney,
+  result,
+  toolError,
 } from "../format";
-import type { Props } from "../ynab-auth";
 import { interpretGoal, isUnderfunded } from "../goals";
 import { isSpendingCategory } from "../predicates";
 import { resolveAll, resolveOne, type Named } from "../resolve";
+import type { ToolRegistrar } from "../tool";
 
 export type AssignOp =
   | { kind: "set"; amount: number }
@@ -269,11 +268,13 @@ export const renderAssignToCategoriesResult = (
   out: AssignToCategoriesResult,
   iso: string,
 ): string => {
-  const okCount = out.results.filter((r) => r.ok).length;
-  const errCount = out.results.length - okCount;
-  const verb = out.dry_run ? "Would reassign" : "Reassigned";
-  const n = out.results.length;
-  const header = `## ${verb} ${okCount} / ${n} categor${n === 1 ? "y" : "ies"}${errCount ? ` (${errCount} error${errCount === 1 ? "" : "s"})` : ""}${out.dry_run ? " — dry run, nothing written" : ""}`;
+  const header = batchHeader(
+    out.dry_run ? "Would reassign" : "Reassigned",
+    out.results,
+    "category",
+    "categories",
+    out.dry_run ? " — dry run, nothing written" : "",
+  );
   const lines = out.results.map((r) => {
     if (r.ok) {
       const arrow = r.change === 0 ? "=" : "→";
@@ -346,22 +347,13 @@ export const toAssignMove = (m: MoveArg): AssignMoveInput => ({
         : { kind: "fund_goal" },
 });
 
-export const registerAssignToCategories = (
-  server: McpServer,
-  getClient: () => YnabClient,
-  getProps: () => Props,
-) => {
-  server.registerTool(
+export const registerAssignToCategories = (tools: ToolRegistrar) => {
+  tools.write(
     "assign_to_categories",
     {
       title: "Assign to Categories",
       description: DESCRIPTION,
-      annotations: {
-        readOnlyHint: false,
-        destructiveHint: true,
-        idempotentHint: false,
-        openWorldHint: true,
-      },
+      annotations: { idempotentHint: false },
       inputSchema: {
         plan_id: planIdParam,
         moves: z.array(moveSchema).optional().default([]),
@@ -373,31 +365,22 @@ export const registerAssignToCategories = (
           .optional(),
         dry_run: z.boolean().optional().default(false),
       },
+      outputSchema: AssignToCategoriesResultSchema,
     },
-    async ({ plan_id, moves, fund_underfunded, dry_run }) => {
-      if (!getProps().canWrite) return scopeDeniedError();
+    async ({ plan_id, moves, fund_underfunded, dry_run }, c) => {
       if (!moves.length && !fund_underfunded) {
-        return {
-          ...text("Give `moves`, `fund_underfunded`, or both."),
-          isError: true as const,
-        };
+        return toolError("Give `moves`, `fund_underfunded`, or both.");
       }
-      try {
-        const c = getClient();
-        const [iso, out] = await Promise.all([
-          c.planIso(plan_id),
-          applyAssignToCategories(c, plan_id, {
-            moves: moves.map(toAssignMove),
-            fundUnderfunded: fund_underfunded,
-            dryRun: dry_run,
-          }),
-        ]);
-        if ("error" in out)
-          return { ...text(out.error), isError: true as const };
-        return result(renderAssignToCategoriesResult(out, iso), out);
-      } catch (e) {
-        return handleError(e);
-      }
+      const [iso, out] = await Promise.all([
+        c.planIso(plan_id),
+        applyAssignToCategories(c, plan_id, {
+          moves: moves.map(toAssignMove),
+          fundUnderfunded: fund_underfunded,
+          dryRun: dry_run,
+        }),
+      ]);
+      if ("error" in out) return toolError(out.error);
+      return result(renderAssignToCategoriesResult(out, iso), out);
     },
   );
 };

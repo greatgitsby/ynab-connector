@@ -53,21 +53,21 @@ outside workerd, cannot load them. Probe the OAuth endpoints under `wrangler dev
 ## Tool shape
 
 Each tool is one file under `src/tools/`. A pure `computeX` turns YNAB data into a typed result; a
-pure `renderX` turns the result into text. The handler only fetches, computes, renders, and wraps
-errors with `handleError`, which returns an `isError: true` tool execution error. The typed result
-is the test surface and, via [structured output](./structured-output.md), the wire contract.
+pure `renderX` turns the result into text. Tools register through [`tool.ts`](../../src/tool.ts),
+which centralizes the [write gate](./write-tools.md#write-access), default annotations, and
+`handleError` wrapping. The typed result is the test surface and, via
+[structured output](./structured-output.md), the wire contract.
 
-YNAB's wire objects are zod schemas in [`wire.ts`](../../src/wire.ts), transcribed from the OpenAPI
-spec; `ynab.ts` re-exports their types. Extend them from the spec rather than redeclaring a shape in
-a tool.
+YNAB's wire objects are zod schemas and derived types in [`wire.ts`](../../src/wire.ts), transcribed
+from the OpenAPI spec; [`ynab.ts`](../../src/ynab.ts) holds the HTTP client and write payloads.
+Extend `wire.ts` from the spec rather than redeclaring a shape in a tool.
 
 Domain filtering goes through named predicates in [`predicates.ts`](../../src/predicates.ts) and
 goal interpretation through `interpretGoal`, so YNAB's `hidden`/`deleted`/`internal` flags and the
-`goal_*` matrix are read in exactly one place each.
+`goal_*` matrix are read in one place each.
 
 Write tools split compute further into a pure `buildBody` / `interpretResponse` pair plus an
-effectful `apply*` orchestrator, and take a `getProps()` closure for the
-[write gate](./write-tools.md#write-access).
+effectful `apply*` orchestrator.
 
 Every plan-scoped tool takes `plan_id` from [`schemas.ts`](../../src/schemas.ts), defaulting to
 YNAB's `last-used` alias so single-plan users skip a `list_plans` round trip.

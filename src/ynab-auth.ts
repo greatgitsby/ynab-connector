@@ -22,6 +22,7 @@ export const PropsSchema = z.looseObject({
   ynabAccessToken: z.string(),
   ynabRefreshToken: z.string(),
   ynabExpiresAt: z.number(),
+  // Grants issued before write support carry no `canWrite`; keep default false.
   canWrite: z.boolean().default(false),
 });
 export type Props = z.infer<typeof PropsSchema>;

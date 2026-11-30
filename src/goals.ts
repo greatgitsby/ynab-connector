@@ -1,4 +1,4 @@
-import type { Category } from "./ynab";
+import type { Category } from "./wire";
 import { fmtMoney } from "./format";
 import { addMonths, todayIso } from "./month-window";
 

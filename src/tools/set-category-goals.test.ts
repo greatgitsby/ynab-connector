@@ -1,5 +1,6 @@
 import { describe, test, expect, vi } from "bun:test";
-import { YnabError, type Category, type YnabClient } from "../ynab";
+import { YnabError, type YnabClient } from "../ynab";
+import type { Category } from "../wire";
 import {
   SetCategoryGoalsResultSchema,
   goalBody,

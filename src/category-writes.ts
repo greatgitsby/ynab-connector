@@ -2,11 +2,8 @@ import { z } from "zod";
 import type { GoalView } from "./goals";
 import { normalizeName } from "./resolve";
 import { dateParam } from "./schemas";
-import {
-  GOAL_FREQUENCIES,
-  type CategoryGroup,
-  type SaveCategoryGoal,
-} from "./ynab";
+import type { CategoryGroup } from "./wire";
+import { GOAL_FREQUENCIES, type SaveCategoryGoal } from "./ynab";
 
 export const GoalFieldsSchema = z.object({
   goal_target: z

@@ -1,22 +1,9 @@
 import { z } from "zod";
 import { planIdParam } from "../schemas";
-import type { McpServer } from "@modelcontextprotocol/server";
-import type {
-  Payee,
-  SaveScheduledTransaction,
-  ScheduledTransaction,
-  Transaction,
-  YnabClient,
-} from "../ynab";
-import {
-  fmtMoney,
-  handleError,
-  result,
-  scopeDeniedError,
-  text,
-  errorMessage,
-} from "../format";
-import type { Props } from "../ynab-auth";
+import type { SaveScheduledTransaction, YnabClient } from "../ynab";
+import type { Payee, ScheduledTransaction, Transaction } from "../wire";
+import { errorMessage, fmtMoney, plural, result, toolError } from "../format";
+import type { ToolRegistrar } from "../tool";
 
 const ItemSchema = z.object({
   id: z.string(),
@@ -226,8 +213,6 @@ export const applyMerge = async (
   };
 };
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-
 const LEFT_REASON: Record<z.infer<typeof LeftSchema>["kind"], string> = {
   split_part: "split part (YNAB's API can't edit an existing split's parts)",
   scheduled_split:
@@ -297,22 +282,12 @@ const DESCRIPTION =
   "Requires write access; a read-only connection must be reconnected to " +
   "use this tool.";
 
-export const registerMergePayees = (
-  server: McpServer,
-  getClient: () => YnabClient,
-  getProps: () => Props,
-) => {
-  server.registerTool(
+export const registerMergePayees = (tools: ToolRegistrar) => {
+  tools.write(
     "merge_payees",
     {
       title: "Merge Payees",
       description: DESCRIPTION,
-      annotations: {
-        readOnlyHint: false,
-        destructiveHint: true,
-        idempotentHint: true,
-        openWorldHint: true,
-      },
       inputSchema: {
         plan_id: planIdParam,
         target_payee_id: z.string().describe("The payee to keep."),
@@ -329,33 +304,27 @@ export const registerMergePayees = (
             "false (default) previews without changing anything; true makes the changes.",
           ),
       },
+      outputSchema: MergePayeesResultSchema,
     },
-    async ({ plan_id, target_payee_id, source_payee_ids, apply }) => {
-      if (!getProps().canWrite) return scopeDeniedError();
-      try {
-        const c = getClient();
-        const [iso, payees, transactions, scheduled] = await Promise.all([
-          c.planIso(plan_id),
-          c.listPayees(plan_id),
-          c.listTransactions(plan_id),
-          c.listScheduledTransactions(plan_id),
-        ]);
-        const sts = scheduled.data.scheduled_transactions;
-        const plan = planMerge({
-          payees: payees.data.payees,
-          transactions: transactions.data.transactions,
-          scheduled: sts,
-          targetId: target_payee_id,
-          sourceIds: source_payee_ids,
-          iso,
-        });
-        if ("error" in plan)
-          return { ...text(plan.error), isError: true as const };
-        const out = apply ? await applyMerge(c, plan_id, plan, sts) : plan;
-        return result(renderMerge(out), out);
-      } catch (e) {
-        return handleError(e);
-      }
+    async ({ plan_id, target_payee_id, source_payee_ids, apply }, c) => {
+      const [iso, payees, transactions, scheduled] = await Promise.all([
+        c.planIso(plan_id),
+        c.listPayees(plan_id),
+        c.listTransactions(plan_id),
+        c.listScheduledTransactions(plan_id),
+      ]);
+      const sts = scheduled.data.scheduled_transactions;
+      const plan = planMerge({
+        payees: payees.data.payees,
+        transactions: transactions.data.transactions,
+        scheduled: sts,
+        targetId: target_payee_id,
+        sourceIds: source_payee_ids,
+        iso,
+      });
+      if ("error" in plan) return toolError(plan.error);
+      const out = apply ? await applyMerge(c, plan_id, plan, sts) : plan;
+      return result(renderMerge(out), out);
     },
   );
 };

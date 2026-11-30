@@ -1,4 +1,4 @@
-import type { MonthDetail } from "./ynab";
+import type { MonthDetail } from "./wire";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 

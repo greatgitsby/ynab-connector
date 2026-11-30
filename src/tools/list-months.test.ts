@@ -1,5 +1,5 @@
 import { describe, test, expect } from "bun:test";
-import type { MonthSummary } from "../ynab";
+import type { MonthSummary } from "../wire";
 import {
   computeMonthList,
   MonthListSchema,

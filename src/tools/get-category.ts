@@ -1,11 +1,10 @@
 import { z } from "zod";
 import { interpretGoal } from "../goals";
 import { includeIdsParam, monthParam, planIdParam } from "../schemas";
-import type { McpServer } from "@modelcontextprotocol/server";
-import type { Category, MonthDetail, YnabClient } from "../ynab";
-import { CategorySchema } from "../wire";
-import { result, handleError, fmtMoney, fmtCategoryLine } from "../format";
+import { CategorySchema, type Category, type MonthDetail } from "../wire";
+import { result, fmtMoney, fmtCategoryLine } from "../format";
 import { resolveMonth, resolveMonthWindow } from "../month-window";
+import type { ToolRegistrar } from "../tool";
 
 const HistoryRowSchema = z.object({
   month: z.string(),
@@ -102,16 +101,12 @@ const DESCRIPTION =
   "up late. For the category's transactions use list_transactions with " +
   "category_id.";
 
-export const registerGetCategory = (
-  server: McpServer,
-  getClient: () => YnabClient,
-) => {
-  server.registerTool(
+export const registerGetCategory = (tools: ToolRegistrar) => {
+  tools.read(
     "get_category",
     {
       title: "Get Category",
       description: DESCRIPTION,
-      annotations: { readOnlyHint: true, openWorldHint: false },
       inputSchema: {
         plan_id: planIdParam,
         category_id: z.string(),
@@ -119,32 +114,27 @@ export const registerGetCategory = (
         since_month: monthParam.optional(),
         include_ids: includeIdsParam,
       },
-      outputSchema: CategoryReportSchema.shape,
+      outputSchema: CategoryReportSchema,
     },
-    async ({ plan_id, category_id, month, since_month, include_ids }) => {
-      try {
-        const c = getClient();
-        const [catRes, iso, planRes] = await Promise.all([
-          c.getMonthCategory(plan_id, month, category_id),
-          c.planIso(plan_id),
-          since_month ? c.getPlan(plan_id) : null,
-        ]);
-        const report = computeCategoryReport(
-          catRes.data.category,
-          planRes?.data.plan.months ?? [],
-          {
-            month: resolveMonth(month),
-            since: since_month ? resolveMonth(since_month) : null,
-            iso,
-          },
-        );
-        return result(
-          renderCategoryReport(report, { includeIds: include_ids }),
-          report,
-        );
-      } catch (e) {
-        return handleError(e);
-      }
+    async ({ plan_id, category_id, month, since_month, include_ids }, c) => {
+      const [catRes, iso, planRes] = await Promise.all([
+        c.getMonthCategory(plan_id, month, category_id),
+        c.planIso(plan_id),
+        since_month ? c.getPlan(plan_id) : null,
+      ]);
+      const report = computeCategoryReport(
+        catRes.data.category,
+        planRes?.data.plan.months ?? [],
+        {
+          month: resolveMonth(month),
+          since: since_month ? resolveMonth(since_month) : null,
+          iso,
+        },
+      );
+      return result(
+        renderCategoryReport(report, { includeIds: include_ids }),
+        report,
+      );
     },
   );
 };

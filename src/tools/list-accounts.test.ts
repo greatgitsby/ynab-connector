@@ -1,5 +1,5 @@
 import { describe, test, expect } from "bun:test";
-import type { Account } from "../ynab";
+import type { Account } from "../wire";
 import {
   computeAccountList,
   renderAccountList,

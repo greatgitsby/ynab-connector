@@ -5,9 +5,8 @@ import {
   monthParam,
   planIdParam,
 } from "../schemas";
-import type { McpServer } from "@modelcontextprotocol/server";
-import type { YnabClient } from "../ynab";
-import { fmtMoney, handleError, result, text } from "../format";
+import { fmtMoney, result, toolError } from "../format";
+import type { ToolRegistrar } from "../tool";
 import { monthEndDate, resolveMonth } from "../month-window";
 import {
   DEFAULT_ROW_FIELDS,
@@ -280,16 +279,12 @@ const DESCRIPTION =
   'exclude_transfers also drops credit card payments recorded as spending (payees like "Apple Card Payment" or "Autopay"). ' +
   "Without dates it searches all history. Pick `fields` to shrink rows; choosing `id` shows ids in the text too. Amounts are milliunits, outflows negative. Pending bank transactions are not in YNAB's API.";
 
-export const registerQueryTransactions = (
-  server: McpServer,
-  getClient: () => YnabClient,
-) => {
-  server.registerTool(
+export const registerQueryTransactions = (tools: ToolRegistrar) => {
+  tools.read(
     "query_transactions",
     {
       title: "Query Transactions",
       description: DESCRIPTION,
-      annotations: { readOnlyHint: true, openWorldHint: false },
       inputSchema: {
         plan_id: planIdParam,
         accounts: z
@@ -322,85 +317,73 @@ export const registerQueryTransactions = (
         fields: rowFieldsParam,
         include_ids: includeIdsParam,
       },
-      outputSchema: QueryResultSchema.shape,
+      outputSchema: QueryResultSchema,
     },
-    async (args) => {
+    async (args, c) => {
       if (args.month && (args.since_date || args.until_date)) {
-        return {
-          ...text("Pass month or since_date/until_date, not both."),
-          isError: true as const,
-        };
+        return toolError("Pass month or since_date/until_date, not both.");
       }
-      try {
-        const c = getClient();
-        const needs = (refs?: string[]) => !!refs?.some((r) => !isUuid(r));
-        const [cats, payees, accounts, iso] = await Promise.all([
-          needs(args.categories) ? c.listCategories(args.plan_id) : null,
-          needs(args.payees) ? c.listPayees(args.plan_id) : null,
-          needs(args.accounts) ? c.listAccounts(args.plan_id) : null,
-          c.planIso(args.plan_id),
-        ]);
-        const acc = resolveRefs(
-          args.accounts,
-          accounts && accountRefs(accounts.data.accounts),
-          "account",
-        );
-        const cat = resolveRefs(
-          args.categories,
-          cats && categoryRefs(cats.data.category_groups),
-          "category",
-        );
-        const pay = resolveRefs(
-          args.payees,
-          payees && payeeRefs(payees.data.payees),
-          "payee",
-        );
-        const refused = (error: string) => ({
-          ...text(error),
-          isError: true as const,
-        });
-        if (!acc.ok) return refused(acc.error);
-        if (!cat.ok) return refused(cat.error);
-        if (!pay.ok) return refused(pay.error);
+      const needs = (refs?: string[]) => !!refs?.some((r) => !isUuid(r));
+      const [cats, payees, accounts, iso] = await Promise.all([
+        needs(args.categories) ? c.listCategories(args.plan_id) : null,
+        needs(args.payees) ? c.listPayees(args.plan_id) : null,
+        needs(args.accounts) ? c.listAccounts(args.plan_id) : null,
+        c.planIso(args.plan_id),
+      ]);
+      const acc = resolveRefs(
+        args.accounts,
+        accounts && accountRefs(accounts.data.accounts),
+        "account",
+      );
+      const cat = resolveRefs(
+        args.categories,
+        cats && categoryRefs(cats.data.category_groups),
+        "category",
+      );
+      const pay = resolveRefs(
+        args.payees,
+        payees && payeeRefs(payees.data.payees),
+        "payee",
+      );
+      if (!acc.ok) return toolError(acc.error);
+      if (!cat.ok) return toolError(cat.error);
+      if (!pay.ok) return toolError(pay.error);
 
-        const month = args.month && resolveMonth(args.month);
-        const sinceDate = month ?? args.since_date;
-        const untilDate = month ? monthEndDate(month) : args.until_date;
-        const oneAccount = acc.ids?.size === 1 ? [...acc.ids][0] : undefined;
-        const { data } = await c.listTransactions(args.plan_id, {
-          accountId: oneAccount,
-          sinceDate,
-          untilDate,
-          type: args.type,
-        });
-        const rows = filterRows(flattenTransactions(data.transactions), {
-          accountIds: acc.ids,
-          categoryIds: cat.ids,
-          payeeIds: pay.ids,
-          search: args.search,
-          excludeTransfers: args.exclude_transfers,
-          direction: args.direction,
-        });
-        const limit = args.limit ?? (args.group_by ? 0 : 100);
-        const fields = args.fields ?? DEFAULT_ROW_FIELDS;
-        const { query, page } = computeQuery(rows, {
-          iso,
-          groupBy: args.group_by,
-          groupLimit: args.group_limit,
-          limit,
-          offset: args.offset,
-          fields,
-          matched: {
-            ...(acc.matched.length ? { accounts: acc.matched } : {}),
-            ...(cat.matched.length ? { categories: cat.matched } : {}),
-            ...(pay.matched.length ? { payees: pay.matched } : {}),
-          },
-        });
-        const includeIds = args.include_ids || !!args.fields?.includes("id");
-        return result(renderQuery(query, page, { includeIds }), query);
-      } catch (e) {
-        return handleError(e);
-      }
+      const month = args.month && resolveMonth(args.month);
+      const sinceDate = month ?? args.since_date;
+      const untilDate = month ? monthEndDate(month) : args.until_date;
+      const oneAccount = acc.ids?.size === 1 ? [...acc.ids][0] : undefined;
+      const { data } = await c.listTransactions(args.plan_id, {
+        accountId: oneAccount,
+        sinceDate,
+        untilDate,
+        type: args.type,
+      });
+      const rows = filterRows(flattenTransactions(data.transactions), {
+        accountIds: acc.ids,
+        categoryIds: cat.ids,
+        payeeIds: pay.ids,
+        search: args.search,
+        excludeTransfers: args.exclude_transfers,
+        direction: args.direction,
+      });
+      const limit = args.limit ?? (args.group_by ? 0 : 100);
+      const fields = args.fields ?? DEFAULT_ROW_FIELDS;
+      const { query, page } = computeQuery(rows, {
+        iso,
+        groupBy: args.group_by,
+        groupLimit: args.group_limit,
+        limit,
+        offset: args.offset,
+        fields,
+        matched: {
+          ...(acc.matched.length ? { accounts: acc.matched } : {}),
+          ...(cat.matched.length ? { categories: cat.matched } : {}),
+          ...(pay.matched.length ? { payees: pay.matched } : {}),
+        },
+      });
+      const includeIds = args.include_ids || !!args.fields?.includes("id");
+      return result(renderQuery(query, page, { includeIds }), query);
     },
   );
 };

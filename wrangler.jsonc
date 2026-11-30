@@ -9,6 +9,8 @@
     // (CIMD) clients, the MCP auth spec's preferred registration method.
     "global_fetch_strictly_public",
   ],
+  // Keep both entries, including v2's deleted_classes: Cloudflare replays
+  // migration history by tag.
   "migrations": [
     {
       "new_sqlite_classes": ["YnabMcp"],

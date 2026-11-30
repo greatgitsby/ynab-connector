@@ -1,10 +1,10 @@
 import { z } from "zod";
 import { planIdParam } from "../schemas";
-import type { McpServer } from "@modelcontextprotocol/server";
-import type { Payee, YnabClient } from "../ynab";
-import { handleError, result, scopeDeniedError, errorMessage } from "../format";
+import type { YnabClient } from "../ynab";
+import type { Payee } from "../wire";
+import { batchHeader, errorMessage, result } from "../format";
 import { normalizeName } from "../resolve";
-import type { Props } from "../ynab-auth";
+import type { ToolRegistrar } from "../tool";
 
 const RenameResultSchema = z.discriminatedUnion("ok", [
   z.object({
@@ -85,9 +85,7 @@ export const applyRenamePayees = async (
 };
 
 export const renderRenamePayeesResult = (out: RenamePayeesResult): string => {
-  const okCount = out.results.filter((r) => r.ok).length;
-  const errCount = out.results.length - okCount;
-  const header = `## Renamed ${okCount} / ${out.results.length} payee${out.results.length === 1 ? "" : "s"}${errCount ? ` (${errCount} error${errCount === 1 ? "" : "s"})` : ""}`;
+  const header = batchHeader("Renamed", out.results, "payee");
   const lines = out.results.map((r) =>
     r.ok
       ? `- [ok] "${r.before_name}" → "${r.after_name}" — id ${r.payee_id}`
@@ -104,35 +102,21 @@ const DESCRIPTION =
   "doesn't stop the rest, and the response reports each one. Requires " +
   "write access; a read-only connection must be reconnected to use this tool.";
 
-export const registerRenamePayees = (
-  server: McpServer,
-  getClient: () => YnabClient,
-  getProps: () => Props,
-) => {
-  server.registerTool(
+export const registerRenamePayees = (tools: ToolRegistrar) => {
+  tools.write(
     "rename_payees",
     {
       title: "Rename Payees",
       description: DESCRIPTION,
-      annotations: {
-        readOnlyHint: false,
-        destructiveHint: true,
-        idempotentHint: true,
-        openWorldHint: true,
-      },
       inputSchema: {
         plan_id: planIdParam,
         renames: z.array(RenameInputSchema).min(1),
       },
+      outputSchema: RenamePayeesResultSchema,
     },
-    async ({ plan_id, renames }) => {
-      if (!getProps().canWrite) return scopeDeniedError();
-      try {
-        const out = await applyRenamePayees(getClient(), plan_id, renames);
-        return result(renderRenamePayeesResult(out), out);
-      } catch (e) {
-        return handleError(e);
-      }
+    async ({ plan_id, renames }, c) => {
+      const out = await applyRenamePayees(c, plan_id, renames);
+      return result(renderRenamePayeesResult(out), out);
     },
   );
 };

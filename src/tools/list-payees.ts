@@ -1,9 +1,8 @@
 import { z } from "zod";
 import { planIdParam } from "../schemas";
-import type { McpServer } from "@modelcontextprotocol/server";
-import type { Payee, YnabClient } from "../ynab";
-import { PayeeSchema } from "../wire";
-import { result, handleError } from "../format";
+import { PayeeSchema, type Payee } from "../wire";
+import { result } from "../format";
+import type { ToolRegistrar } from "../tool";
 
 export const PayeeListSchema = z.object({
   payees: z.array(PayeeSchema),
@@ -47,31 +46,23 @@ const DESCRIPTION =
   "instead can make YNAB create a duplicate payee. One merchant may appear " +
   "under several payees.";
 
-export const registerListPayees = (
-  server: McpServer,
-  getClient: () => YnabClient,
-) => {
-  server.registerTool(
+export const registerListPayees = (tools: ToolRegistrar) => {
+  tools.read(
     "list_payees",
     {
       title: "List Payees",
       description: DESCRIPTION,
-      annotations: { readOnlyHint: true, openWorldHint: false },
       inputSchema: {
         plan_id: planIdParam,
         query: z.string().optional().default(""),
         limit: z.number().int().min(1).max(500).optional().default(50),
       },
-      outputSchema: PayeeListSchema.shape,
+      outputSchema: PayeeListSchema,
     },
-    async ({ plan_id, query, limit }) => {
-      try {
-        const { data } = await getClient().listPayees(plan_id);
-        const list = computePayeeList(data.payees, query, limit);
-        return result(renderPayeeList(list, query), list);
-      } catch (e) {
-        return handleError(e);
-      }
+    async ({ plan_id, query, limit }, c) => {
+      const { data } = await c.listPayees(plan_id);
+      const list = computePayeeList(data.payees, query, limit);
+      return result(renderPayeeList(list, query), list);
     },
   );
 };

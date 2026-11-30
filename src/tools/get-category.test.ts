@@ -1,5 +1,5 @@
 import { describe, test, expect } from "bun:test";
-import type { Category, MonthDetail } from "../ynab";
+import type { Category, MonthDetail } from "../wire";
 import {
   CategoryReportSchema,
   computeCategoryReport,

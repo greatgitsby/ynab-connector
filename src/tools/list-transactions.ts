@@ -5,17 +5,15 @@ import {
   monthParam,
   planIdParam,
 } from "../schemas";
-import type { McpServer } from "@modelcontextprotocol/server";
-import type { Transaction, YnabClient } from "../ynab";
-import { TransactionSchema } from "../wire";
+import { TransactionSchema, type Transaction } from "../wire";
 import {
   result,
-  handleError,
   fmtMoney,
   fmtSplitLines,
   fmtTxLine,
-  text,
+  toolError,
 } from "../format";
+import type { ToolRegistrar } from "../tool";
 
 export const TransactionListSchema = z.object({
   iso: z.string(),
@@ -100,16 +98,12 @@ const DESCRIPTION =
   "pending bank transactions until they post. Amounts are signed: outflows " +
   "are negative.";
 
-export const registerListTransactions = (
-  server: McpServer,
-  getClient: () => YnabClient,
-) => {
-  server.registerTool(
+export const registerListTransactions = (tools: ToolRegistrar) => {
+  tools.read(
     "list_transactions",
     {
       title: "List Transactions",
       description: DESCRIPTION,
-      annotations: { readOnlyHint: true, openWorldHint: false },
       inputSchema: {
         plan_id: planIdParam,
         account_id: z.string().optional(),
@@ -122,9 +116,9 @@ export const registerListTransactions = (
         limit: z.number().int().positive().max(500).optional().default(100),
         include_ids: includeIdsParam,
       },
-      outputSchema: TransactionListSchema.shape,
+      outputSchema: TransactionListSchema,
     },
-    async (args) => {
+    async (args, c) => {
       const scopes = [
         args.account_id,
         args.category_id,
@@ -132,38 +126,30 @@ export const registerListTransactions = (
         args.month,
       ].filter((s) => s !== undefined);
       if (scopes.length > 1) {
-        return {
-          ...text(
-            "Pass at most one of account_id, category_id, payee_id, or month.",
-          ),
-          isError: true as const,
-        };
-      }
-      try {
-        const c = getClient();
-        const [{ data }, iso] = await Promise.all([
-          c.listTransactions(args.plan_id, {
-            accountId: args.account_id,
-            categoryId: args.category_id,
-            payeeId: args.payee_id,
-            month: args.month,
-            sinceDate: args.since_date,
-            untilDate: args.until_date,
-            type: args.type,
-          }),
-          c.planIso(args.plan_id),
-        ]);
-        const list = computeTransactionList(data.transactions, {
-          limit: args.limit,
-          iso,
-        });
-        return result(
-          renderTransactionList(list, { includeIds: args.include_ids }),
-          list,
+        return toolError(
+          "Pass at most one of account_id, category_id, payee_id, or month.",
         );
-      } catch (e) {
-        return handleError(e);
       }
+      const [{ data }, iso] = await Promise.all([
+        c.listTransactions(args.plan_id, {
+          accountId: args.account_id,
+          categoryId: args.category_id,
+          payeeId: args.payee_id,
+          month: args.month,
+          sinceDate: args.since_date,
+          untilDate: args.until_date,
+          type: args.type,
+        }),
+        c.planIso(args.plan_id),
+      ]);
+      const list = computeTransactionList(data.transactions, {
+        limit: args.limit,
+        iso,
+      });
+      return result(
+        renderTransactionList(list, { includeIds: args.include_ids }),
+        list,
+      );
     },
   );
 };

@@ -50,7 +50,7 @@ not an implementation detail. Mistakes are fixed by another write, never by dele
 - **Return shape.** Text for the model to quote, plus `structuredContent` with YNAB's post-write
   state, so the model needn't re-fetch. `assign_to_categories` and `update_transactions` end with a
   re-read of the month: Ready to Assign, and for `update_transactions` the balances of the
-  categories the transactions now use. Writes declare no `outputSchema` yet.
+  categories the transactions now use. Object-rooted writes declare `outputSchema` like read tools.
 - **Names.** `assign_to_categories` and `update_transactions` accept category names where they
   take a category id, resolved by
   [`resolve.ts`](../../src/resolve.ts). A write needs exactly one match, so an ambiguous name is a
@@ -101,10 +101,10 @@ do it; the tool descriptions send the user to YNAB for it.
 
 YNAB has no separate write scope; omitting `scope` from the authorize URL grants read and write.
 New grants carry `canWrite: true` in their props. Grants from before write support have no field,
-which reads as `false`. Every write handler checks it before any YNAB call and returns
-`scopeDeniedError()`, telling the user to disconnect and reconnect the connector. Never pass
-YNAB's raw 403 through. Re-authorization is lazy: reads keep working, and users reconnect only when
-they first try a write.
+which reads as `false`. `tools.write` in [`tool.ts`](../../src/tool.ts) checks it before any handler
+or YNAB call runs and returns `scopeDeniedError()`, telling the user to disconnect and reconnect the
+connector. Never pass YNAB's raw 403 through. Re-authorization is lazy: reads keep working, and
+users reconnect only when they first try a write.
 
 ## Reconciliation
 

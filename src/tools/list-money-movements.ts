@@ -1,11 +1,14 @@
 import { z } from "zod";
 import { includeIdsParam, monthParam, planIdParam } from "../schemas";
-import type { McpServer } from "@modelcontextprotocol/server";
-import type { Category, MoneyMovement, YnabClient } from "../ynab";
-import { MoneyMovementSchema } from "../wire";
-import { result, handleError, fmtMoney, pushSection } from "../format";
+import {
+  MoneyMovementSchema,
+  type Category,
+  type MoneyMovement,
+} from "../wire";
+import { result, fmtMoney, pushSection } from "../format";
 import { resolveMonthRange } from "../month-window";
 import { isSavingsCategory } from "../predicates";
+import type { ToolRegistrar } from "../tool";
 
 const RTA = "Ready to Assign";
 
@@ -155,16 +158,12 @@ const DESCRIPTION =
   "balances and non-monthly Plan Your Spending targets), such as draining a " +
   "travel fund to cover dining out.";
 
-export const registerListMoneyMovements = (
-  server: McpServer,
-  getClient: () => YnabClient,
-) => {
-  server.registerTool(
+export const registerListMoneyMovements = (tools: ToolRegistrar) => {
+  tools.read(
     "list_money_movements",
     {
       title: "List Money Movements",
       description: DESCRIPTION,
-      annotations: { readOnlyHint: true, openWorldHint: false },
       inputSchema: {
         plan_id: planIdParam,
         since_month: monthParam.optional(),
@@ -172,35 +171,30 @@ export const registerListMoneyMovements = (
         max_rows: z.number().int().min(1).max(500).optional().default(50),
         include_ids: includeIdsParam,
       },
-      outputSchema: MoneyMovementReportSchema.shape,
+      outputSchema: MoneyMovementReportSchema,
     },
-    async ({ plan_id, since_month, until_month, max_rows, include_ids }) => {
-      try {
-        const c = getClient();
-        const range = resolveMonthRange(since_month, until_month, 3);
-        const [mmRes, catsRes, iso] = await Promise.all([
-          c.listMoneyMovements(plan_id),
-          c.listCategories(plan_id),
-          c.planIso(plan_id),
-        ]);
-        const categories = catsRes.data.category_groups.flatMap(
-          (g) => g.categories ?? [],
-        );
-        const report = computeMoneyMovements(
-          mmRes.data.money_movements,
-          categories,
-          { ...range, iso },
-        );
-        return result(
-          renderMoneyMovements(report, {
-            includeIds: include_ids,
-            maxRows: max_rows,
-          }),
-          report,
-        );
-      } catch (e) {
-        return handleError(e);
-      }
+    async ({ plan_id, since_month, until_month, max_rows, include_ids }, c) => {
+      const range = resolveMonthRange(since_month, until_month, 3);
+      const [mmRes, catsRes, iso] = await Promise.all([
+        c.listMoneyMovements(plan_id),
+        c.listCategories(plan_id),
+        c.planIso(plan_id),
+      ]);
+      const categories = catsRes.data.category_groups.flatMap(
+        (g) => g.categories ?? [],
+      );
+      const report = computeMoneyMovements(
+        mmRes.data.money_movements,
+        categories,
+        { ...range, iso },
+      );
+      return result(
+        renderMoneyMovements(report, {
+          includeIds: include_ids,
+          maxRows: max_rows,
+        }),
+        report,
+      );
     },
   );
 };

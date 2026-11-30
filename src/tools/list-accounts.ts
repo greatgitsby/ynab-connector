@@ -1,9 +1,8 @@
 import { z } from "zod";
 import { includeIdsParam, planIdParam } from "../schemas";
-import { AccountSchema } from "../wire";
-import type { McpServer } from "@modelcontextprotocol/server";
-import type { Account, YnabClient } from "../ynab";
-import { result, handleError, fmtMoney } from "../format";
+import { AccountSchema, type Account } from "../wire";
+import { result, fmtMoney } from "../format";
+import type { ToolRegistrar } from "../tool";
 
 export const AccountListSchema = z.object({
   iso: z.string(),
@@ -64,41 +63,29 @@ const DESCRIPTION =
   "bank-link health, and last reconciliation. Tracking (off-budget) " +
   "accounts are marked. Closed accounts are hidden unless include_closed.";
 
-export const registerListAccounts = (
-  server: McpServer,
-  getClient: () => YnabClient,
-) => {
-  server.registerTool(
+export const registerListAccounts = (tools: ToolRegistrar) => {
+  tools.read(
     "list_accounts",
     {
       title: "List Accounts",
       description: DESCRIPTION,
-      annotations: { readOnlyHint: true, openWorldHint: false },
       inputSchema: {
         plan_id: planIdParam,
         include_closed: z.boolean().optional().default(false),
         include_ids: includeIdsParam,
       },
-      outputSchema: AccountListSchema.shape,
+      outputSchema: AccountListSchema,
     },
-    async ({ plan_id, include_closed, include_ids }) => {
-      try {
-        const c = getClient();
-        const [{ data }, iso] = await Promise.all([
-          c.listAccounts(plan_id),
-          c.planIso(plan_id),
-        ]);
-        const list = computeAccountList(data.accounts, {
-          includeClosed: include_closed,
-          iso,
-        });
-        return result(
-          renderAccountList(list, { includeIds: include_ids }),
-          list,
-        );
-      } catch (e) {
-        return handleError(e);
-      }
+    async ({ plan_id, include_closed, include_ids }, c) => {
+      const [{ data }, iso] = await Promise.all([
+        c.listAccounts(plan_id),
+        c.planIso(plan_id),
+      ]);
+      const list = computeAccountList(data.accounts, {
+        includeClosed: include_closed,
+        iso,
+      });
+      return result(renderAccountList(list, { includeIds: include_ids }), list);
     },
   );
 };

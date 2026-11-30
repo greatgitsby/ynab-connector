@@ -1,8 +1,14 @@
-import { YnabError, fromMilli, type Category, type Transaction } from "./ynab";
+import { YnabError, fromMilli } from "./ynab";
+import type { Category, Transaction } from "./wire";
 import { fmtGoalSuffix } from "./goals";
 
 export const text = (s: string) => ({
   content: [{ type: "text" as const, text: s }],
+});
+
+export const toolError = (s: string) => ({
+  ...text(s),
+  isError: true as const,
 });
 
 export const result = <S>(s: string, structured: S) => ({
@@ -17,27 +23,39 @@ export const errorMessage = (e: unknown): string =>
       ? e.message
       : String(e);
 
-export const handleError = (e: unknown) => {
-  const message =
+export const handleError = (e: unknown) =>
+  toolError(
     e instanceof YnabError
       ? `YNAB error ${e.status}: ${e.body}`
-      : `Error: ${errorMessage(e)}`;
-  return { ...text(message), isError: true as const };
-};
+      : `Error: ${errorMessage(e)}`,
+  );
 
-export const scopeDeniedError = () => ({
-  content: [
-    {
-      type: "text" as const,
-      text:
-        "Write access denied: this YNAB connection was granted read-only " +
-        "access. To allow plan edits, disconnect and reconnect the YNAB " +
-        "connector in your MCP client, then accept the broader permission " +
-        "scope on the YNAB authorization page.",
-    },
-  ],
-  isError: true as const,
-});
+export const scopeDeniedError = () =>
+  toolError(
+    "Write access denied: this YNAB connection was granted read-only " +
+      "access. To allow plan edits, disconnect and reconnect the YNAB " +
+      "connector in your MCP client, then accept the broader permission " +
+      "scope on the YNAB authorization page.",
+  );
+
+export const plural = (
+  n: number,
+  singular: string,
+  pluralForm = `${singular}s`,
+): string => `${n} ${n === 1 ? singular : pluralForm}`;
+
+export const batchHeader = (
+  verb: string,
+  results: readonly { ok: boolean }[],
+  singular: string,
+  pluralForm = `${singular}s`,
+  suffix = "",
+): string => {
+  const okCount = results.filter((r) => r.ok).length;
+  const errCount = results.length - okCount;
+  const errs = errCount ? ` (${plural(errCount, "error")})` : "";
+  return `## ${verb} ${okCount} / ${plural(results.length, singular, pluralForm)}${errs}${suffix}`;
+};
 
 export const fmtMoney = (milli: number, iso = "USD"): string =>
   new Intl.NumberFormat("en-US", { style: "currency", currency: iso }).format(

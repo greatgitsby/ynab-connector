@@ -1,21 +1,13 @@
 import { z } from "zod";
 import { includeIdsParam, monthParam, planIdParam } from "../schemas";
-import type { McpServer } from "@modelcontextprotocol/server";
-import type { Account, Transaction, YnabClient } from "../ynab";
-import { AccountSchema } from "../wire";
-import {
-  result,
-  handleError,
-  fmtMoney,
-  fmtPercent,
-  padMoney,
-  pushSection,
-} from "../format";
+import { AccountSchema, type Account, type Transaction } from "../wire";
+import { result, fmtMoney, fmtPercent, padMoney, pushSection } from "../format";
 import {
   monthEndDate,
   monthsBetween,
   resolveMonthRange,
 } from "../month-window";
+import type { ToolRegistrar } from "../tool";
 
 const SnapshotSchema = z.object({
   net: z.number().int(),
@@ -125,45 +117,36 @@ const DESCRIPTION =
   "balance endpoint, so history is worked back from current balances " +
   "through later transactions; transfers cancel out, so it is exact.";
 
-export const registerReflectNetWorth = (
-  server: McpServer,
-  getClient: () => YnabClient,
-) => {
-  server.registerTool(
+export const registerReflectNetWorth = (tools: ToolRegistrar) => {
+  tools.read(
     "reflect_net_worth",
     {
       title: "Reflect: Net Worth",
       description: DESCRIPTION,
-      annotations: { readOnlyHint: true, openWorldHint: false },
       inputSchema: {
         plan_id: planIdParam,
         since_month: monthParam.optional(),
         until_month: monthParam.optional().default("current"),
         include_ids: includeIdsParam,
       },
-      outputSchema: NetWorthReportSchema.shape,
+      outputSchema: NetWorthReportSchema,
     },
-    async ({ plan_id, since_month, until_month, include_ids }) => {
-      try {
-        const c = getClient();
-        const range = resolveMonthRange(since_month, until_month, 5);
-        const [accountsRes, txRes, iso] = await Promise.all([
-          c.listAccounts(plan_id),
-          c.listTransactions(plan_id, { sinceDate: range.since }),
-          c.planIso(plan_id),
-        ]);
-        const report = computeNetWorth(
-          accountsRes.data.accounts,
-          txRes.data.transactions,
-          { ...range, iso },
-        );
-        return result(
-          renderNetWorth(report, { includeIds: include_ids }),
-          report,
-        );
-      } catch (e) {
-        return handleError(e);
-      }
+    async ({ plan_id, since_month, until_month, include_ids }, c) => {
+      const range = resolveMonthRange(since_month, until_month, 5);
+      const [accountsRes, txRes, iso] = await Promise.all([
+        c.listAccounts(plan_id),
+        c.listTransactions(plan_id, { sinceDate: range.since }),
+        c.planIso(plan_id),
+      ]);
+      const report = computeNetWorth(
+        accountsRes.data.accounts,
+        txRes.data.transactions,
+        { ...range, iso },
+      );
+      return result(
+        renderNetWorth(report, { includeIds: include_ids }),
+        report,
+      );
     },
   );
 };

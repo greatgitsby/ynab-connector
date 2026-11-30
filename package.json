@@ -12,6 +12,7 @@
     "check": "bun check --no-script && bun check --no-script -p tsconfig.test.json",
     "lint": "oxlint --deny-warnings",
     "test": "bun test",
+    "verify": "bun check && bun run lint && bun fmt --check && bun test",
     "eval": "bun test ./evals/*.eval.ts"
   },
   "dependencies": {

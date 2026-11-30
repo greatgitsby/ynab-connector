@@ -1,10 +1,6 @@
 import { describe, test, expect, vi } from "bun:test";
-import {
-  YnabError,
-  type Account,
-  type Transaction,
-  type YnabClient,
-} from "../ynab";
+import { YnabError, type YnabClient } from "../ynab";
+import type { Account, Transaction } from "../wire";
 import {
   applyReconcile,
   computeReconciliation,

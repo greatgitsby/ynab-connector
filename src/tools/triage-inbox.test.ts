@@ -1,5 +1,5 @@
 import { describe, test, expect } from "bun:test";
-import type { Category, MonthDetail, Transaction } from "../ynab";
+import type { Category, MonthDetail, Transaction } from "../wire";
 import {
   computeTriageInbox,
   type ComputeOpts,

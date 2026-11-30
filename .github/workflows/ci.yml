@@ -22,10 +22,7 @@ jobs:
       - run: bun install --frozen-lockfile
       # Dependabot can't open security updates for bun.lock, so CI audits.
       - run: bun audit --audit-level=high
-      - run: bun check
-      - run: bun run lint
-      - run: bun fmt --check
-      - run: bun test
+      - run: bun run verify
 
   deploy:
     name: deploy to Cloudflare

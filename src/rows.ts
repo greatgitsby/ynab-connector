@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Transaction } from "./ynab";
+import type { Transaction } from "./wire";
 import { fmtMoney } from "./format";
 
 export interface FlatRow {

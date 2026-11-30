@@ -6,7 +6,7 @@ import {
   afterAll,
   setSystemTime,
 } from "bun:test";
-import type { Category } from "./ynab";
+import type { Category } from "./wire";
 import { interpretGoal, fmtGoalSuffix } from "./goals";
 
 const cat = (overrides: Partial<Category>): Category => ({

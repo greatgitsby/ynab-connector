@@ -13,21 +13,6 @@ import type {
   Transaction,
 } from "./wire";
 
-export type {
-  Account,
-  Category,
-  CategoryGroup,
-  MonthDetail,
-  MonthSummary,
-  MoneyMovement,
-  Payee,
-  Plan,
-  PlanDetail,
-  ScheduledTransaction,
-  SubTransaction,
-  Transaction,
-} from "./wire";
-
 const BASE_URL = "https://api.ynab.com/v1";
 const TOKEN_URL = "https://app.ynab.com/oauth/token";
 const AUTHORIZE_URL = "https://app.ynab.com/oauth/authorize";
@@ -167,7 +152,7 @@ export class YnabClient {
     if (!res.ok) throw new YnabError(res.status, text);
     // Typed, not validated: a field YNAB adds or changes should reach the
     // tool as-is rather than fail every call.
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion, typescript/consistent-type-assertions
     return text ? (JSON.parse(text) as T) : ({} as T);
   }
 

@@ -1,10 +1,15 @@
 import { z } from "zod";
 import { includeIdsParam, monthParam, planIdParam } from "../schemas";
-import type { McpServer } from "@modelcontextprotocol/server";
-import type { Category, CategoryGroup, MonthDetail, YnabClient } from "../ynab";
-import { CategorySchema, MonthSummarySchema } from "../wire";
-import { result, handleError, fmtMoney, fmtCategoryLine } from "../format";
+import {
+  CategorySchema,
+  MonthSummarySchema,
+  type Category,
+  type CategoryGroup,
+  type MonthDetail,
+} from "../wire";
+import { result, fmtMoney, fmtCategoryLine } from "../format";
 import { interpretGoal, isUnderfunded } from "../goals";
+import type { ToolRegistrar } from "../tool";
 
 const ONLY = ["underfunded", "overspent", "nonzero", "has_goal"] as const;
 type Only = (typeof ONLY)[number];
@@ -190,16 +195,12 @@ const DESCRIPTION =
   "next due date, instead of full YNAB objects under `groups`. Use " +
   "list_months for these totals across many months.";
 
-export const registerGetMonth = (
-  server: McpServer,
-  getClient: () => YnabClient,
-) => {
-  server.registerTool(
+export const registerGetMonth = (tools: ToolRegistrar) => {
+  tools.read(
     "get_month",
     {
       title: "Get Month",
       description: DESCRIPTION,
-      annotations: { readOnlyHint: true, openWorldHint: false },
       inputSchema: {
         plan_id: planIdParam,
         month: monthParam.optional().default("current"),
@@ -208,28 +209,26 @@ export const registerGetMonth = (
         compact: z.boolean().optional().default(false),
         include_ids: includeIdsParam,
       },
-      outputSchema: MonthReportSchema.shape,
+      outputSchema: MonthReportSchema,
     },
-    async ({ plan_id, month, include_hidden, only, compact, include_ids }) => {
-      try {
-        const c = getClient();
-        const [monthRes, catsRes, iso] = await Promise.all([
-          c.getMonth(plan_id, month),
-          c.listCategories(plan_id),
-          c.planIso(plan_id),
-        ]);
-        const report = computeMonthReport(
-          monthRes.data.month,
-          catsRes.data.category_groups,
-          { includeHidden: include_hidden, iso, only, compact },
-        );
-        return result(
-          renderMonthReport(report, { includeIds: include_ids }),
-          report,
-        );
-      } catch (e) {
-        return handleError(e);
-      }
+    async (
+      { plan_id, month, include_hidden, only, compact, include_ids },
+      c,
+    ) => {
+      const [monthRes, catsRes, iso] = await Promise.all([
+        c.getMonth(plan_id, month),
+        c.listCategories(plan_id),
+        c.planIso(plan_id),
+      ]);
+      const report = computeMonthReport(
+        monthRes.data.month,
+        catsRes.data.category_groups,
+        { includeHidden: include_hidden, iso, only, compact },
+      );
+      return result(
+        renderMonthReport(report, { includeIds: include_ids }),
+        report,
+      );
     },
   );
 };

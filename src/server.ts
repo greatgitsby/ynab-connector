@@ -1,4 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/server";
+import { version as SERVER_VERSION } from "../package.json";
+import { createToolRegistrar } from "./tool";
 import { YnabClient } from "./ynab";
 import type { Props } from "./ynab-auth";
 import { registerListPlans } from "./tools/list-plans";
@@ -25,7 +27,7 @@ import { registerUpdateCategories } from "./tools/update-categories";
 import { registerQueryTransactions } from "./tools/query-transactions";
 import { registerGetSnapshot } from "./tools/get-snapshot";
 
-export const SERVER_VERSION = "0.7.0";
+export { SERVER_VERSION };
 
 const INSTRUCTIONS =
   "YNAB (You Need A Budget) connector. Tools follow YNAB's API: list_* and get_* return YNAB objects with YNAB's field names, and reflect_* tools are multi-month reports. " +
@@ -61,32 +63,39 @@ export const buildServer = (props: Props): McpServer => {
     { instructions: INSTRUCTIONS },
   );
 
-  const getClient = () => new YnabClient(props.ynabAccessToken);
-  const getProps = () => props;
+  const tools = createToolRegistrar(
+    server,
+    new YnabClient(props.ynabAccessToken),
+    props,
+  );
 
-  registerListPlans(server, getClient);
-  registerListAccounts(server, getClient);
-  registerListMonths(server, getClient);
-  registerGetMonth(server, getClient);
-  registerGetCategory(server, getClient);
-  registerListTransactions(server, getClient);
-  registerListScheduledTransactions(server, getClient);
-  registerListMoneyMovements(server, getClient);
-  registerListPayees(server, getClient);
-  registerReviewPayees(server, getClient);
-  registerTriageInbox(server, getClient);
-  registerReflectIncomeExpense(server, getClient);
-  registerReflectNetWorth(server, getClient);
-  registerAssignToCategories(server, getClient, getProps);
-  registerUpdateTransactions(server, getClient, getProps);
-  registerReconcileAccount(server, getClient, getProps);
-  registerRenamePayees(server, getClient, getProps);
-  registerMergePayees(server, getClient, getProps);
-  registerSetCategoryGoals(server, getClient, getProps);
-  registerCreateCategories(server, getClient, getProps);
-  registerUpdateCategories(server, getClient, getProps);
-  registerQueryTransactions(server, getClient);
-  registerGetSnapshot(server, getClient);
+  for (const register of [
+    registerListPlans,
+    registerListAccounts,
+    registerListMonths,
+    registerGetMonth,
+    registerGetCategory,
+    registerListTransactions,
+    registerListScheduledTransactions,
+    registerListMoneyMovements,
+    registerListPayees,
+    registerReviewPayees,
+    registerTriageInbox,
+    registerReflectIncomeExpense,
+    registerReflectNetWorth,
+    registerAssignToCategories,
+    registerUpdateTransactions,
+    registerReconcileAccount,
+    registerRenamePayees,
+    registerMergePayees,
+    registerSetCategoryGoals,
+    registerCreateCategories,
+    registerUpdateCategories,
+    registerQueryTransactions,
+    registerGetSnapshot,
+  ]) {
+    register(tools);
+  }
 
   return server;
 };

@@ -1,5 +1,5 @@
 import { describe, test, expect } from "bun:test";
-import type { Plan } from "../ynab";
+import type { Plan } from "../wire";
 import { computePlanList, renderPlanList, PlanListSchema } from "./list-plans";
 
 const plan = (

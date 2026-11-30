@@ -1,17 +1,17 @@
 import { z } from "zod";
 import { planIdParam } from "../schemas";
-import type { McpServer } from "@modelcontextprotocol/server";
-import type { CategoryGroup, NewCategory, YnabClient } from "../ynab";
-import { handleError, result, scopeDeniedError, errorMessage } from "../format";
+import type { NewCategory, YnabClient } from "../ynab";
+import type { CategoryGroup } from "../wire";
+import { batchHeader, errorMessage, result } from "../format";
 import { interpretGoal } from "../goals";
 import { resolveMonth } from "../month-window";
-import type { Props } from "../ynab-auth";
 import {
   GoalFieldsSchema,
   goalFields,
   groupError,
   nameTakenError,
 } from "../category-writes";
+import type { ToolRegistrar } from "../tool";
 
 export const NewCategorySchema = GoalFieldsSchema.extend({
   category_group_id: z
@@ -102,13 +102,7 @@ export const createCategories = async (
 };
 
 export const renderCreateCategories = (out: CreateCategoriesResult): string => {
-  const n = out.results.length;
-  const okCount = out.results.filter((r) => r.ok).length;
-  const errCount = n - okCount;
-  const errs = errCount
-    ? ` (${errCount} error${errCount === 1 ? "" : "s"})`
-    : "";
-  const header = `## Created ${okCount} / ${n} categor${n === 1 ? "y" : "ies"}${errs}`;
+  const header = batchHeader("Created", out.results, "category", "categories");
   const lines = out.results.map((r) =>
     r.ok
       ? `- [ok] "${r.name}" in ${r.group}${r.goal ? `, goal ${r.goal}` : ""} — id ${r.category_id}`
@@ -127,35 +121,22 @@ const DESCRIPTION =
   "A failed item doesn't stop the rest, and the response reports each one. Requires write " +
   "access; a read-only connection must be reconnected to use this tool.";
 
-export const registerCreateCategories = (
-  server: McpServer,
-  getClient: () => YnabClient,
-  getProps: () => Props,
-) => {
-  server.registerTool(
+export const registerCreateCategories = (tools: ToolRegistrar) => {
+  tools.write(
     "create_categories",
     {
       title: "Create Categories",
       description: DESCRIPTION,
-      annotations: {
-        readOnlyHint: false,
-        destructiveHint: false,
-        idempotentHint: false,
-        openWorldHint: true,
-      },
+      annotations: { destructiveHint: false, idempotentHint: false },
       inputSchema: {
         plan_id: planIdParam,
         categories: z.array(NewCategorySchema).min(1).max(50),
       },
+      outputSchema: CreateCategoriesResultSchema,
     },
-    async ({ plan_id, categories }) => {
-      if (!getProps().canWrite) return scopeDeniedError();
-      try {
-        const out = await createCategories(getClient(), plan_id, categories);
-        return result(renderCreateCategories(out), out);
-      } catch (e) {
-        return handleError(e);
-      }
+    async ({ plan_id, categories }, c) => {
+      const out = await createCategories(c, plan_id, categories);
+      return result(renderCreateCategories(out), out);
     },
   );
 };

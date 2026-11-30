@@ -12,7 +12,7 @@ import type {
   CategoryGroup,
   MonthDetail,
   Transaction,
-} from "../ynab";
+} from "../wire";
 import {
   computeIncomeExpensePivot,
   renderIncomeExpensePivot,

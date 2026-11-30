@@ -1,23 +1,16 @@
 import { z } from "zod";
 import { planIdParam } from "../schemas";
-import type { McpServer } from "@modelcontextprotocol/server";
 import { GoalFieldsSchema, goalFields } from "../category-writes";
 import {
   SaveCategoryGoalSchema,
-  type Category,
   type SaveCategoryGoal,
   type YnabClient,
 } from "../ynab";
-import {
-  fmtMoney,
-  handleError,
-  result,
-  scopeDeniedError,
-  errorMessage,
-} from "../format";
+import type { Category } from "../wire";
+import { batchHeader, errorMessage, fmtMoney, plural, result } from "../format";
 import { interpretGoal } from "../goals";
 import { resolveMonth } from "../month-window";
-import type { Props } from "../ynab-auth";
+import type { ToolRegistrar } from "../tool";
 
 export const GoalChangeSchema = z.object({
   category_id: z.string(),
@@ -165,13 +158,10 @@ export const renderSetCategoryGoals = (out: SetCategoryGoalsResult): string => {
   const n = out.results.length;
   const okCount = out.results.filter((r) => r.ok).length;
   const errCount = n - okCount;
-  const noun = `categor${n === 1 ? "y" : "ies"}`;
-  const errs = errCount
-    ? ` (${errCount} error${errCount === 1 ? "" : "s"})`
-    : "";
+  const errs = errCount ? ` (${plural(errCount, "error")})` : "";
   const header = out.applied
-    ? `## Changed goals on ${okCount} / ${n} ${noun}${errs}`
-    : `## Preview: change goals on ${n} ${noun}${errs} (nothing changed yet)`;
+    ? batchHeader("Changed goals on", out.results, "category", "categories")
+    : `## Preview: change goals on ${plural(n, "category", "categories")}${errs} (nothing changed yet)`;
   const lines = out.results.map((r) => {
     if (!r.ok) return `- [error] ${r.category_id}: ${r.error}`;
     const before = r.before ?? "no goal";
@@ -203,22 +193,12 @@ const DESCRIPTION =
   "(category menu, Hide). Requires write access; a read-only connection must be " +
   "reconnected to use this tool.";
 
-export const registerSetCategoryGoals = (
-  server: McpServer,
-  getClient: () => YnabClient,
-  getProps: () => Props,
-) => {
-  server.registerTool(
+export const registerSetCategoryGoals = (tools: ToolRegistrar) => {
+  tools.write(
     "set_category_goals",
     {
       title: "Set Category Goals",
       description: DESCRIPTION,
-      annotations: {
-        readOnlyHint: false,
-        destructiveHint: true,
-        idempotentHint: true,
-        openWorldHint: true,
-      },
       inputSchema: {
         plan_id: planIdParam,
         changes: z.array(GoalChangeSchema).min(1).max(50),
@@ -230,20 +210,11 @@ export const registerSetCategoryGoals = (
             "false (default) previews without changing anything; true makes the changes.",
           ),
       },
+      outputSchema: SetCategoryGoalsResultSchema,
     },
-    async ({ plan_id, changes, apply }) => {
-      if (!getProps().canWrite) return scopeDeniedError();
-      try {
-        const out = await setCategoryGoals(
-          getClient(),
-          plan_id,
-          changes,
-          apply,
-        );
-        return result(renderSetCategoryGoals(out), out);
-      } catch (e) {
-        return handleError(e);
-      }
+    async ({ plan_id, changes, apply }, c) => {
+      const out = await setCategoryGoals(c, plan_id, changes, apply);
+      return result(renderSetCategoryGoals(out), out);
     },
   );
 };

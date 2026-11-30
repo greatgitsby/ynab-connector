@@ -1,5 +1,5 @@
 import { describe, test, expect } from "bun:test";
-import type { Account, Category, Transaction } from "./ynab";
+import type { Account, Category, Transaction } from "./wire";
 import {
   isCardPaymentPayee,
   isSpendingCategory,

@@ -1,5 +1,6 @@
 import { describe, test, expect, vi } from "bun:test";
-import { YnabError, type Payee, type YnabClient } from "../ynab";
+import { YnabError, type YnabClient } from "../ynab";
+import type { Payee } from "../wire";
 import {
   applyRenamePayees,
   renameRefusal,

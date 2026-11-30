@@ -1,5 +1,5 @@
 import { describe, test, expect } from "bun:test";
-import type { Payee } from "../ynab";
+import type { Payee } from "../wire";
 import {
   computePayeeList,
   renderPayeeList,
